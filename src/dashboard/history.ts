@@ -39,5 +39,14 @@ export class HistoryStore {
     const pts = all.filter((_, i) => i % step === 0 || i === all.length - 1);
     return { symbol, hours, points: pts.length, first: pts[0]?.t ?? null, last: pts.at(-1)?.t ?? null, rows: pts.map((r) => ({ t: r.t, dex: r.dex, fair: r.fair, nav: r.nav, prem: r.fair ? Math.round(((r.dex - r.fair) / r.fair) * 1e5) / 10 : null, ses: r.ses ?? null })) };
   }
+  /** Fair value recorded nearest to tMs (within tolMs), for scoring past fills. */
+  fairAt(symbol: string, tMs: number, tolMs = 180_000): { fair: number; source: string } | null {
+    const a = this.rows[symbol] ?? []; let lo = 0, hi = a.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].t < tMs) lo = m + 1; else hi = m; }
+    const c = [a[lo - 1], a[lo]].filter((r) => r && r.fair && Math.abs(r.t - tMs) <= tolMs).sort((x, y) => Math.abs(x.t - tMs) - Math.abs(y.t - tMs))[0];
+    return c ? { fair: c.fair!, source: `pool-vs-fair history (${Math.round(Math.abs(c.t - tMs) / 1000)} s from block)` } : null;
+  }
+  /** Keep memory bounded: drop rows older than `days` (files on disk are kept). */
+  prune(days = 21) { const cut = Date.now() - days * 86400_000; for (const k of Object.keys(this.rows)) { const a = this.rows[k]; let i = 0; while (i < a.length && a[i].t < cut) i++; if (i) a.splice(0, i); } }
   coverage() { return Object.fromEntries(Object.entries(this.rows).map(([k, v]) => [k, { n: v.length, from: v[0]?.t ?? null, to: v.at(-1)?.t ?? null }])); }
 }
