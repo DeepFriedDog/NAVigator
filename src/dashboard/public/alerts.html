@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0A0D13" />
+<title>NAVigator · Below-fair alerts</title>
+<meta name="description" content="Get notified when a Coinbase tokenized stock pool on Base trades below its fair value, with a one-click Fair Swap link. No account, no email." />
+<link rel="icon" href="data:image/svg+xml,<svg width='26' height='26' viewBox='0 0 26 26' aria-hidden='true'><rect x='1' y='1' width='24' height='24' rx='7' fill='%2318202C' stroke='%233A4558'/><path d='M5 15.5h16' stroke='%23E9EDF3' stroke-width='1.6' stroke-linecap='round'/><path d='M13 5.5l3.2 8.2h-6.4z' fill='%234C8DFF'/><circle cx='13' cy='15.5' r='1.9' fill='%23E9EDF3'/></svg>" />
+<link rel="stylesheet" href="/tokens.css" />
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/alerts" class="on" aria-current="page">Alerts</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<div class="pagehead"><h1>Below-fair alerts</h1><p>Get notified when a stock’s pool trades below its fair value, with a one-click Fair Swap link. No account, no email, nothing personal stored.</p></div>
+<div class="grid3" id="grid">
+<section class="card full" aria-labelledby="newT"><h2 id="newT">New alert <span class="pill" id="subCount">feed link</span></h2>
+  <div class="sub">Alert me when this pool trades at least this many bps below fair value.</div>
+  <div class="alertrow"><input id="bps" inputmode="numeric" value="30" aria-label="Threshold in bps" /><select id="sym" aria-label="Token"><option value="*">Any stock</option></select><button id="create">Create alert</button></div>
+  <div class="cap" style="margin-top:6px">bps below fair · 5 to 2,000</div>
+  <div id="made" role="status"></div>
+</section>
+<section class="card full"><h2>Right now <span class="pill" id="nowCount">–</span></h2><div id="now"><div class="skel" style="height:120px"></div></div></section>
+<section class="card full"><h2>Recent alerts <span class="pill">≥ 30 bps below fair · 7 days</span></h2><div id="recent"><div class="skel" style="height:60px"></div></div></section>
+<section class="card full"><details class="more" style="border:0;margin:0"><summary>How to receive alerts</summary><div class="body sub">
+  <p style="margin:0 0 8px"><b style="color:var(--c-text)">Any feed reader.</b> Each alert is an Atom feed. Add the link to Feedly, Inoreader, NetNewsWire or any RSS app.</p>
+  <p style="margin:0 0 8px"><b style="color:var(--c-text)">Telegram, Discord or Slack.</b> Paste the feed link into an RSS bot or integration you already use, such as Slack's RSS app or a Telegram RSS reader bot.</p>
+  <p style="margin:0 0 8px"><b style="color:var(--c-text)">Automations.</b> IFTTT, Zapier and n8n can watch the feed and forward it anywhere.</p>
+  <p style="margin:0 0 8px"><b style="color:var(--c-text)">While Fair Swap is open.</b> The <a href="/swap">Fair Swap</a> tab can raise a browser notification.</p>
+  <p style="margin:0">An alert fires once when the pool crosses the threshold and re-arms after it recovers to half of it. Anyone with the link can read the feed, so it holds only the stock and the threshold. Prices move; check the live quote before you sign.</p></div></details></section>
+</div>
+
+
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
+<script src="/ui.js"></script>
+<script>
+async function chip() {
+  try { const l = await fetch("/api/latest").then(r => r.json()); const s = l.snapshot; if (s) setStatus(`${String(l.source).startsWith("live") ? "Live" : "Demo data"} · ${sessionShort(s)}`, `Base block ${s.block.toLocaleString()} · ${new Date(s.ts).toLocaleString()} · ${s.sessionLabel || ""}`, s.tsMs); return s; } catch { return null; }
+}
+const vsFair = (b) => b == null ? "–" : Math.abs(b) < 0.05 ? '<span class="out at">● at fair</span>' : b > 0 ? `<span class="out better">▲ ${fmt(b, 1)} bps better than fair</span>` : `<span class="out worse">▼ ${fmt(-b, 1)} bps worse than fair</span>`;
+const copyRow = (id, v, label) => `<div class="field" style="margin-top:8px"><div class="top2"><span id="${id}L">${label}</span></div><div class="row"><input id="${id}" class="mono" readonly value="${esc(v)}" aria-labelledby="${id}L" style="font-size:14px" /><button class="ghost" onclick="navigator.clipboard?.writeText(document.getElementById('${id}').value); this.textContent='Copied'">Copy</button></div></div>`;
+const QS = new URLSearchParams(location.search);
+const when = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+function showSub(s) {
+  $("made").innerHTML = `<div class="tx ok" style="margin-top:12px"><span aria-hidden="true">✓</span><span>Alert ready: ${esc(s.symbol === "*" ? "any stock" : s.symbol)} at least ${fmt(s.bps, 0)} bps below fair. Bookmark this page to manage it.</span></div>`
+    + copyRow("feedUrl", s.feed, "Feed link (Atom)") + `<div class="sub" style="margin-top:8px;display:flex;gap:16px;flex-wrap:wrap"><a href="${esc(s.feed)}" target="_blank" rel="noopener">Open feed ↗</a><a href="/api/alerts/${s.id}" target="_blank" rel="noopener">JSON ↗</a><a href="#" id="del">Delete alert</a></div>`;
+  $("del").onclick = async (e) => { e.preventDefault(); await fetch(`/api/alerts/${s.id}`, { method: "DELETE" }); history.replaceState(null, "", "/alerts"); $("made").innerHTML = `<div class="tx" style="margin-top:12px"><span>Alert deleted.</span></div>`; };
+}
+$("create").onclick = async () => {
+  $("create").disabled = true;
+  try {
+    const r = await fetch("/api/alerts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: $("sym").value, bps: Number($("bps").value) }) }).then(r => r.json());
+    if (r.error) $("made").innerHTML = `<div class="tx bad" role="alert" style="margin-top:12px"><span aria-hidden="true">⚠</span><span>${esc(r.error)}</span></div>`;
+    else { history.replaceState(null, "", `/alerts?id=${r.id}`); showSub(r); }
+  } finally { $("create").disabled = false; }
+};
+async function load() {
+  const s = await chip(); if (!s) return;
+  if ($("sym").options.length === 1) { [...s.names].sort((a, b) => a.symbol.localeCompare(b.symbol)).forEach(n => $("sym").insertAdjacentHTML("beforeend", `<option>${esc(n.symbol)}</option>`)); if (QS.get("symbol")) $("sym").value = QS.get("symbol"); }
+  const rows = [...s.names].filter(n => n.fair.dexVsFairBps != null).sort((a, b) => a.fair.dexVsFairBps - b.fair.dexVsFairBps);
+  $("nowCount").textContent = `${rows.length} stocks`;
+  $("now").innerHTML = `<table class="stack"><thead><tr><th>Token</th><th class="r">Pool</th><th class="r">Fair value</th><th>Pool vs fair</th><th></th></tr></thead><tbody>${rows.slice(0, 8).map(n => `<tr><td data-label="Token">${esc(n.symbol)}</td><td class="r n" data-label="Pool">$${fmt(n.dexMid)}</td><td class="r n" data-label="Fair">$${fmt(n.fair.price)}</td><td data-label="vs fair"><span class="dir ${dirCls(n.fair.dexVsFairBps)}">${dirTxt(n.fair.dexVsFairBps)}</span></td><td class="r" data-label=""><a href="/swap?symbol=${encodeURIComponent(n.symbol)}&side=${n.fair.dexVsFairBps > 0 ? "sell" : "buy"}">Fair Swap →</a></td></tr>`).join("")}</tbody></table>
+   <div class="note">Cheapest 8 of ${rows.length}, before the pool fee. Every stock: <a href="/api/fair">/api/fair</a>.</div>`;
+  try {
+    const e = await fetch("/api/alerts/events?symbol=*&bps=30").then(r => r.json());
+    $("subCount").textContent = `${fmt(e.subscriptions, 0)} alert${e.subscriptions === 1 ? "" : "s"} set`;
+    $("recent").innerHTML = e.events.length ? `<table class="stack"><thead><tr><th>Time (local)</th><th>Token</th><th>Pool vs fair</th><th></th></tr></thead><tbody>${e.events.slice(0, 10).map(v => `<tr><td data-label="Time">${when(v.t)}</td><td data-label="Token">${esc(v.symbol)}</td><td data-label="vs fair"><span class="dir below">▼ ${fmt(-v.gapBps, 1)} bps below fair</span></td><td class="r" data-label=""><a href="${esc(v.url)}">Fair Swap →</a></td></tr>`).join("")}</tbody></table><div class="note">Public feed of these: <a href="/alerts/feed.xml?symbol=*&bps=30">/alerts/feed.xml?symbol=*&amp;bps=30</a></div>`
+      : `<div class="empty"><b>No pool went 30 bps below fair in the last 7 days.</b><span class="sub">Pick a lower threshold above to get more alerts.</span></div>`;
+  } catch { }
+}
+(async () => { if (/^[0-9a-f]{32}$/.test(QS.get("id") || "")) { const s = await fetch(`/api/alerts/${QS.get("id")}`).then(r => r.json()).catch(() => null); if (s && !s.error) showSub(s); } load(); setInterval(load, 30000); })();
+
+</script>
+</body>
+</html>

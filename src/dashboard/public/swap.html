@@ -11,17 +11,20 @@
 <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
-<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap" class="on" aria-current="page">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap" class="on" aria-current="page">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/alerts">Alerts</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
 <div class="pagehead"><h1>Swap tokenized stocks at a price you can check</h1><p>Every quote is shown against the 24/7 Hyperliquid fair value, so you can see if you're paying above or below it before you sign.</p></div>
+<div class="banner warn" id="corp" role="note" style="display:none;margin-bottom:var(--s-4)"></div>
 <div class="banner warn" id="disabled" style="display:none;margin-bottom:var(--s-4)">Swaps are off until this app's Base Builder Code is configured. NAVigator won't send a swap without ERC-8021 attribution. Live quotes still work.</div>
 <div class="layout">
 <div class="col">
   <div id="markets" role="radiogroup" aria-label="Token"></div>
+  <div style="display:flex;align-items:center;gap:12px;margin:calc(-1*var(--s-2)) 0 var(--s-1)"><label for="symSel" class="sub" style="flex:1" id="symSelLbl">More stocks</label><select id="symSel" style="width:200px;max-width:60%" aria-labelledby="symSelLbl"></select></div>
   <section class="card swapcard" aria-labelledby="edgeTitle">
     <div class="hero" id="edge" aria-live="polite">
       <div class="lbl"><span id="edgeTitle">Pool vs fair value</span><span class="pill" id="fairSrc" title="Fair value = Hyperliquid HIP-3 perp × the token's share multiplier">Fair: HIP-3 ⓘ</span></div>
       <div class="read"><span class="bps" id="edgeVal">–<small>bps</small></span><span class="out at" id="edgeWord">● At fair</span></div>
       <p class="why" id="edgeWhy">Loading live prices…</p>
+      <div class="trust" id="partners" aria-label="Independent checks of this token" style="padding:var(--s-3) 0 0"></div>
       <div id="gauge"></div>
       <div class="legend" id="legend"><span><i style="width:10px;height:10px;border-radius:50%;background:var(--c-at-fair)"></i>Your quote</span><span><i style="width:0;height:0;border:5px solid transparent;border-top:8px solid #A3ADBF;border-bottom:0"></i>Pool price</span><span><i style="width:12px;height:10px;background:#10261F;border:1px solid #1E5A4C"></i><span id="legendSide">Better side for a buy</span></span><span id="legendScale">Scale ±25 bps, linear</span></div>
     </div>
@@ -57,8 +60,8 @@
   <section class="card"><h2>Wallet <span class="pill" id="acct">not connected</span></h2>
     <div class="wallets" id="wallets"></div>
     <div class="sub" id="walletHint" style="margin-top:8px">Base network · chain 8453</div></section>
-  <section class="card"><details class="more"><summary>Price alert <span class="val" id="alertState">Not armed</span></summary><div class="body">
-    <div class="sub">Notify me while this tab is open when a pool trades at least this far below fair.</div>
+  <section class="card"><details class="more"><summary>Below-fair alert <span class="val" id="alertState">Not armed</span></summary><div class="body">
+    <div class="sub">Notify me while this tab is open when a pool trades at least this far below fair. For alerts with the tab closed (feed reader, Telegram or Discord RSS bot), <a href="/alerts" id="alertFeedLink">create a feed link →</a></div>
     <div class="alertrow"><input id="alertBps" inputmode="numeric" value="30" aria-label="Threshold in bps" /><select id="alertSym" aria-label="Token"><option value="*">Any token</option></select><button class="ghost" id="alertBtn">Arm</button></div>
     <div class="cap" style="margin-top:6px">bps below fair · browser only</div></div></details></section>
   <section class="card"><details class="more"><summary>How it works</summary><div class="body sub">
@@ -69,7 +72,7 @@
 </aside>
 </div>
 
-<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
 <nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap" class="on" aria-current="page"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
 <script src="/ui.js"></script>
 <script>
@@ -77,7 +80,11 @@ const BASE = "0x2105";
 const AT = 0.5; // bps: display threshold for "at fair" in the hero
 const ICONS = { metamask: "/icons/metamask.svg", phantom: "/icons/phantom.svg", coinbase: "/icons/coinbase.svg" };
 let useCalls = false, meta = null, snap = null, side = "buy", lastQuote = null, provider = null, account = null, walletName = null, qTimer = null, quoting = false, busy = false, qSeq = 0;
-let sym = new URLSearchParams(location.search).get("symbol") || "NVDAc";
+const QS = new URLSearchParams(location.search);
+let sym = QS.get("symbol") || "NVDAc";
+if (QS.get("side") === "sell") side = "sell";
+const qsAmount = /^\d+(\.\d+)?$/.test(QS.get("amount") || "") ? QS.get("amount") : null;
+let partners = {};
 const providers = new Map();
 let events = 0, lastWord = "";
 
@@ -94,19 +101,44 @@ async function loadMarkets() {
   const l = await fetch("/api/latest").then(r => r.json()); snap = l.snapshot; if (!snap) return;
   if (!snap.names.some(n => n.symbol === sym)) sym = snap.names[0].symbol;
   setStatus(`Live · ${sessionShort(snap)}`, `Base block ${snap.block.toLocaleString()} · ${new Date(snap.ts).toLocaleTimeString()} · ${snap.sessionLabel || ""} · fair = HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × multiplier`, snap.tsMs);
-  $("markets").innerHTML = snap.names.map(n => `<div class="mk ${n.symbol === sym ? "sel" : ""}" data-s="${n.symbol}" role="radio" aria-checked="${n.symbol === sym}" tabindex="0" title="Pool fee ${fmt(n.poolMeta.feePips / 100, 2)} bps · fair source ${n.fair.source}">
+  const tiles = snap.names.filter(n => n.lp !== false);
+  if (!tiles.some(n => n.symbol === sym)) tiles.splice(tiles.length - 1, 1, snap.names.find(n => n.symbol === sym));
+  $("symSelLbl").textContent = `More stocks (${snap.names.length})`;
+  $("symSel").innerHTML = `<option value="">Pick a stock…</option>` + [...snap.names].sort((a, b) => a.symbol.localeCompare(b.symbol)).map(n => `<option value="${n.symbol}" ${n.symbol === sym ? "selected" : ""}>${n.symbol} · ${n.fair.dexVsFairBps == null ? "–" : Math.abs(n.fair.dexVsFairBps) < 1 ? "● at fair" : (n.fair.dexVsFairBps < 0 ? "▼ " : "▲ ") + fmt(Math.abs(n.fair.dexVsFairBps), 1) + " bps"}</option>`).join("");
+  $("symSel").onchange = () => { const v = $("symSel").value; if (v && v !== sym) pick(v); };
+  $("markets").innerHTML = tiles.map(n => `<div class="mk ${n.symbol === sym ? "sel" : ""}" data-s="${n.symbol}" role="radio" aria-checked="${n.symbol === sym}" tabindex="0" title="Pool fee ${fmt(n.poolMeta.feePips / 100, 2)} bps · fair source ${n.fair.source}">
     <div class="sym">${n.symbol}<span class="dir ${dirCls(n.fair.dexVsFairBps)}">${dirTxt(n.fair.dexVsFairBps)}</span></div>
     <div class="px">$${fmt(n.dexMid)}</div><div class="fair">Fair $${fmt(n.fair.price)}</div>
     ${n.paused ? '<div class="warn sub">⚠ Paused by the issuer</div>' : ""}</div>`).join("");
   document.querySelectorAll(".mk").forEach(el => {
-    el.onclick = () => { if (sym === el.dataset.s) return; sym = el.dataset.s; lastQuote = null; history.replaceState(null, "", `?symbol=${sym}`); loadMarkets(); setSide(side, true); };
+    el.onclick = () => { if (sym !== el.dataset.s) pick(el.dataset.s); };
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
   });
   if ($("alertSym").options.length === 1) snap.names.forEach(n => $("alertSym").insertAdjacentHTML("beforeend", `<option>${n.symbol}</option>`));
   const n = snap.names.find(x => x.symbol === sym);
   $("fairSrc").textContent = `Fair: HIP-3 ${snap.marketOpen ? "oracle" : "mid"} ⓘ`;
   $("fairSrc").title = `Fair value = Hyperliquid HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × share multiplier (${sessionShort(snap)}) · source ${n?.fair.source ?? ""}`;
-  renderEdge(); checkAlert();
+  $("alertFeedLink").href = `/alerts?symbol=${encodeURIComponent(sym)}`;
+  renderPartners(); renderEdge(); checkAlert();
+}
+function pick(s) { sym = s; lastQuote = null; history.replaceState(null, "", `?symbol=${sym}`); loadMarkets(); setSide(side, true); }
+async function loadPartners() { try { partners = (await fetch("/api/partners").then(r => r.json())).badges || {}; renderPartners(); } catch { } }
+const ICO_OK = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l3 3 7-7"/></svg>';
+const ICO_Q = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/></svg>';
+function renderPartners() {
+  const b = partners[sym]; const el = $("partners"); if (!el) return;
+  if (!b) { el.innerHTML = ""; $("corp").style.display = "none"; return; }
+  const p = b.proofOfStock, k = b.keldrin;
+  const pGood = p.listed === true && !p.impostor, kGood = k.status === "all_checks_passed";
+  el.innerHTML = `<a href="${esc(p.link)}" target="_blank" rel="noopener" title="Issuer-list and look-alike check${p.checkedAt ? " · checked " + new Date(p.checkedAt).toLocaleTimeString() : ""}">${pGood ? ICO_OK : ICO_Q}${esc(p.label)} <span style="color:var(--c-text-3)">${esc(p.via)}</span> ↗</a>
+    <a href="${esc(k.link)}" target="_blank" rel="noopener" title="Identity, NAV feed and freshness checks${k.checkedAt ? " · checked " + new Date(k.checkedAt).toLocaleTimeString() : ""}">${kGood ? ICO_OK : ICO_Q}${esc(k.label)} <span style="color:var(--c-text-3)">${esc(k.via)}</span> ↗</a>`;
+  const c = b.corporateAction;
+  if (c && c.type === "dividend") {
+    const d = (x) => x ? new Date(x + "T12:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "–";
+    $("corp").innerHTML = `⚠ <b>${esc(sym)} dividend${c.perShare ? ` $${fmt(c.perShare, 2)}/share` : ""}</b>: record date ${d(c.recordDate)}, token multiplier expected to rise around ${d(c.expectedAdjustmentDate)}${c.pendingBps ? ` (≈ ${fmt(c.pendingBps, 1)} bps)` : ""}. ${c.pendingNow ? "The stock now trades ex-dividend, so until the multiplier changes the fair value shown here may understate the token by about that much." : "On the ex-date the stock price drops by the dividend while the token's multiplier only changes later, so fair value can read low in between."} <span style="color:var(--c-text-3)">via keldrin</span>${c.url ? ` · <a href="${esc(c.url)}" target="_blank" rel="noopener">SEC filing ↗</a>` : ""}`;
+    $("corp").style.display = "block";
+  } else if (c) { $("corp").innerHTML = `⚠ <b>${esc(sym)} ${esc(c.type)}</b> expected around ${esc(c.expectedAdjustmentDate || "–")} <span style="color:var(--c-text-3)">via keldrin</span>`; $("corp").style.display = "block"; }
+  else $("corp").style.display = "none";
 }
 function setSide(s, keepAmount) {
   side = s; $("buy").classList.toggle("on", s === "buy"); $("sell").classList.toggle("on", s === "sell");
@@ -365,7 +397,7 @@ function checkAlert() {
   $("disabled").style.display = meta.swap?.enabled ? "none" : "block";
   $("routerLink").href = `https://basescan.org/address/${meta.swap.router}`;
   if (meta.builderCode) { $("trustCode").style.display = ""; $("trustCodeTxt").textContent = `Builder Code ${meta.builderCode}`; }
-  alertUi(); await loadMarkets(); setSide(side, true); setInterval(loadMarkets, 15000); setInterval(() => { if (lastQuote && !busy) requote(); }, 20000);
+  alertUi(); loadPartners(); setInterval(loadPartners, 60000); await loadMarkets(); setSide(side, !!qsAmount); if (qsAmount) { $("amount").value = qsAmount; requote(); } setInterval(loadMarkets, 15000); setInterval(() => { if (lastQuote && !busy) requote(); }, 20000);
 })();
 </script>
 </body>

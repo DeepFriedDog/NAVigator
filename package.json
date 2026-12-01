@@ -18,7 +18,9 @@
     "plan": "tsx src/exec/lp-dryrun.ts",
     "history:export": "tsx scripts/export-history.ts",
     "test:swap-fork": "tsx scripts/test-swap-fork.ts",
-    "test:incident-4ff374": "tsx scripts/test-incident-4ff374.ts"
+    "test:incident-4ff374": "tsx scripts/test-incident-4ff374.ts",
+    "test:features": "tsx scripts/test-features.ts",
+    "discover:pools": "tsx scripts/discover-pools.ts"
   },
   "dependencies": {
     "geoip-country": "^5.0.202611280456",

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0A0D13" />
+<title>NAVigator · For agents</title>
+<meta name="description" content="NAVigator for AI agents: an MCP server, a Bankr skill and an x402 pay-per-call fair-value API for Coinbase tokenized stocks on Base." />
+<link rel="icon" href="data:image/svg+xml,<svg width='26' height='26' viewBox='0 0 26 26' aria-hidden='true'><rect x='1' y='1' width='24' height='24' rx='7' fill='%2318202C' stroke='%233A4558'/><path d='M5 15.5h16' stroke='%23E9EDF3' stroke-width='1.6' stroke-linecap='round'/><path d='M13 5.5l3.2 8.2h-6.4z' fill='%234C8DFF'/><circle cx='13' cy='15.5' r='1.9' fill='%23E9EDF3'/></svg>" />
+<link rel="stylesheet" href="/tokens.css" />
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/alerts">Alerts</a><a href="/agents" class="on" aria-current="page">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<div class="pagehead"><h1>For agents</h1><p>Let your agent ask whether a tokenized stock is cheap right now. One fair value, three ways in: an MCP server, a Bankr skill and an HTTP API.</p></div>
+<div class="grid3" id="grid">
+<section class="card full"><h2>Ask it now <span class="pill" id="askTs">live</span></h2><div id="ask"><div class="skel" style="height:60px"></div></div></section>
+<section class="card"><h2>MCP server</h2><div class="sub">Streamable HTTP, no key, read-only. Works with Claude, Cursor, ChatGPT and any MCP client.</div><div id="mcp"></div></section>
+<section class="card"><h2>Bankr skill</h2><div class="sub">Paste this into your Bankr agent. It installs the NAVigator skill from our public repo.</div><div id="bankr"></div></section>
+<section class="card"><h2>HTTP API <span class="pill" id="payPill">–</span></h2><div class="sub" id="payTxt">–</div><div id="http"></div></section>
+<section class="card full"><details class="more" style="border:0;margin:0"><summary>What the answer contains</summary><div class="body sub">
+  <p style="margin:0 0 8px"><b style="color:var(--c-text)">Fair value.</b> The Hyperliquid HIP-3 perp (oracle in US market hours, order-book mid otherwise) × the token's Coinbase share multiplier.</p>
+  <p style="margin:0 0 8px"><b style="color:var(--c-text)">Gap.</b> Aerodrome pool price vs fair value in bps, at one Base block. Negative means the pool is below fair. The pool fee is not included.</p>
+  <p style="margin:0 0 8px"><b style="color:var(--c-text)">Checks.</b> The issuer NAV with its age, an issuer-list check via Proof of Stock, identity checks and the next dividend via keldrin, and every source as a link.</p>
+  <p style="margin:0">Nothing here signs or sends a transaction. A swap link opens Fair Swap, where a person reviews the quote and signs in their own wallet. Not investment advice. Not available to US persons.</p></div></details></section>
+</div>
+
+
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
+<script src="/ui.js"></script>
+<script>
+async function chip() {
+  try { const l = await fetch("/api/latest").then(r => r.json()); const s = l.snapshot; if (s) setStatus(`${String(l.source).startsWith("live") ? "Live" : "Demo data"} · ${sessionShort(s)}`, `Base block ${s.block.toLocaleString()} · ${new Date(s.ts).toLocaleString()} · ${s.sessionLabel || ""}`, s.tsMs); return s; } catch { return null; }
+}
+const vsFair = (b) => b == null ? "–" : Math.abs(b) < 0.05 ? '<span class="out at">● at fair</span>' : b > 0 ? `<span class="out better">▲ ${fmt(b, 1)} bps better than fair</span>` : `<span class="out worse">▼ ${fmt(-b, 1)} bps worse than fair</span>`;
+const copyRow = (id, v, label) => `<div class="field" style="margin-top:8px"><div class="top2"><span id="${id}L">${label}</span></div><div class="row"><input id="${id}" class="mono" readonly value="${esc(v)}" aria-labelledby="${id}L" style="font-size:14px" /><button class="ghost" onclick="navigator.clipboard?.writeText(document.getElementById('${id}').value); this.textContent='Copied'">Copy</button></div></div>`;
+const O = location.origin;
+(async () => {
+  chip();
+  $("mcp").innerHTML = copyRow("mcpUrl", O + "/mcp", "Server URL") + copyRow("mcpCc", `claude mcp add --transport http navigator ${O}/mcp`, "Claude Code") + `<div class="note" id="tools">Tools: …</div>`;
+  $("bankr").innerHTML = copyRow("bk", "install the navigator skill from https://github.com/DeepFriedDog/NAVigator/tree/main/skills/navigator", "Bankr prompt")
+    + `<div class="note"><a href="https://github.com/DeepFriedDog/NAVigator/tree/main/skills/navigator" target="_blank" rel="noopener">Skill on GitHub ↗</a> · <a href="/skill.md" target="_blank" rel="noopener">SKILL.md ↗</a></div>`;
+  $("http").innerHTML = copyRow("h1", `curl ${O}/api/fair/NVDAc`, "One stock") + copyRow("h2", `curl ${O}/api/fair`, "Every stock");
+  fetch("/api/mcp/tools").then(r => r.json()).then(t => { $("tools").innerHTML = "Tools: " + t.tools.map(x => `<code title="${esc(x.description)}">${esc(x.name)}</code>`).join(" "); }).catch(() => { });
+  fetch("/api/x402").then(r => r.json()).then(x => {
+    const p = x.payments; const live = p.status === "live";
+    $("payPill").textContent = live ? "x402 live" : "x402 coming soon"; $("payPill").className = live ? "pill ok" : "pill warn";
+    $("payTxt").innerHTML = live ? `Free for ${esc(p.freeTier.split(",")[0])}. After that, $${fmt(p.priceUsd, 3)} USDC per call on Base over <a href="https://github.com/x402-foundation/x402" target="_blank" rel="noopener">x402</a>: the API answers 402 with a <code>PAYMENT-REQUIRED</code> header, your agent signs and retries with <code>PAYMENT-SIGNATURE</code>.`
+      : `Free for now, ${esc(p.freeTier)}. Pay-per-call over <a href="https://github.com/x402-foundation/x402" target="_blank" rel="noopener">x402</a> (USDC on Base) is built and switches on once the treasury address is set.`;
+  }).catch(() => { });
+  try {
+    const all = await fetch("/api/fair").then(r => r.json());
+    const top = all.stocks.filter(r => r.gapBps != null).sort((a, b) => a.gapBps - b.gapBps).slice(0, 3);
+    $("askTs").textContent = new Date(all.timestamp).toLocaleTimeString();
+    $("ask").innerHTML = `<div class="sub" style="margin-bottom:8px">“Which tokenized stock is cheapest vs fair right now?” <span style="color:var(--c-text-3)">get_gap · ${all.count} stocks</span></div><table class="stack"><thead><tr><th>Token</th><th class="r">Pool</th><th class="r">Fair value</th><th>Pool vs fair</th><th></th></tr></thead><tbody>${top.map(r => `<tr><td data-label="Token">${esc(r.symbol)}</td><td class="r n" data-label="Pool">$${fmt(r.poolPrice)}</td><td class="r n" data-label="Fair">$${fmt(r.fair)}</td><td data-label="vs fair"><span class="dir ${dirCls(r.gapBps)}">${dirTxt(r.gapBps)}</span></td><td class="r" data-label=""><a href="${esc(r.swapUrl)}">Fair Swap →</a></td></tr>`).join("")}</tbody></table>`;
+  } catch (e) { $("ask").innerHTML = `<div class="sub">Live data is loading; try again in a few seconds.</div>`; }
+})();
+
+</script>
+</body>
+</html>

@@ -18,6 +18,12 @@ import { makeClient } from "../data/aerodrome.js";
 import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, legs, minOut, quote, toRaw, whyReverted, type Side, type SwapName } from "../swap/swap.js";
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
+import { fairPayload, findName, gapRow } from "../api/fair.js";
+import { b64, gate, paymentInfo, x402Config } from "../api/x402.js";
+import { handleMcp, TOOLS } from "../api/mcp.js";
+import { AlertStore, atom, events as alertEvents } from "../alerts/alerts.js";
+import { PartnerBadges } from "../partners/badges.js";
+import { Fills } from "../stats/fills.js";
 
 const cfg = loadConfig();
 const PORT = Number(process.env.PORT || process.env.DASHBOARD_PORT || 8787);
@@ -32,6 +38,34 @@ const rpc = makeClient(cfg.rpcUrls);
 const CODE = builderCode(); const SUFFIX = dataSuffix();
 const stats = CODE && SUFFIX ? new AttributionStats(cfg, rpc, CODE, SUFFIX, PERSIST_DIR) : null;
 if (stats && process.env.STATS_SCAN !== "0") { const loop = async () => { await stats.sync(); setTimeout(loop, cfg.stats.pollSeconds * 1000); }; loop(); }
+
+const X402 = x402Config();
+const alerts = new AlertStore(PERSIST_DIR);
+const partners = new PartnerBadges(PERSIST_DIR, () => (current().snap?.names ?? []).map((n: any) => ({ symbol: n.symbol, token: n.token })));
+if (process.env.PARTNERS !== "0") partners.start();
+const fills = stats ? new Fills(cfg, rpc, CODE!, PERSIST_DIR, (sym, t) => store.fairAt(sym, t), cfg.hyperliquid.info,
+  (sym) => current().snap?.names?.find((n: any) => n.symbol === sym)?.multiplier ?? null,
+  (sym) => { const n = current().snap?.names?.find((x: any) => x.symbol === sym); return n ? (n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0) : 8; }) : null;
+if (fills) { const loop = async () => { await fills.sync(stats!.cache.txs).catch(() => {}); setTimeout(loop, 60_000); }; setTimeout(loop, 20_000); }
+setInterval(() => store.prune(), 3600_000).unref();
+const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, "");
+function origin(req: http.IncomingMessage) {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "localhost");
+  const proto = String(req.headers["x-forwarded-proto"] ?? (host.startsWith("localhost") ? "http" : "https")).split(",")[0];
+  return `${proto}://${host}`;
+}
+const corporateOf = (n: any) => partners.corporate(n.token, n.fair?.price ?? n.dexMid);
+const badgesOf = (n: any) => partners.badges(n.token, n.fair?.price ?? n.dexMid);
+function readBody(req: http.IncomingMessage, max = 16_384): Promise<string> {
+  return new Promise((resolve, reject) => { let b = ""; req.on("data", (c) => { b += c; if (b.length > max) { reject(new Error("body too large")); req.destroy(); } }); req.on("end", () => resolve(b)); req.on("error", reject); });
+}
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, Mcp-Session-Id, MCP-Protocol-Version", "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS" };
+const sendX = (res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", ...CORS, ...headers }); res.end(body); };
+/** Separate per-IP minute windows per feature. */
+const buckets = new Map<string, number[]>();
+function over(key: string, perMin: number, peek = false) { const now = Date.now(); const a = (buckets.get(key) ?? []).filter((t) => now - t < 60_000); if (!peek) a.push(now); buckets.set(key, a); if (buckets.size > 20_000) buckets.clear(); return a.length > perMin; }
+function liveSnap() { const { snap, source } = current(); return snap && !source.startsWith("bundled") && Date.now() - snap.tsMs < 180_000 ? snap : null; }
 
 function localLatest(): any | null {
   const s = readJson<any>(path.join(DATA_DIR, "latest.json"), null);
@@ -109,7 +143,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === "/api/latest") {
     const { snap, source } = current();
     const slim = snap ? { ...snap, names: snap.names.map((n: any) => ({ ...n, swaps: undefined, swapCount: n.swaps?.length ?? 0 })) } : null;
-    const history = Object.fromEntries(cfg.names.map((n) => [n.symbol, store.query(n.symbol, 4).rows]));
+    const hs = url.searchParams.get("symbol"); const history = Object.fromEntries(cfg.names.filter((n) => n.lp !== false || n.symbol === hs).map((n) => [n.symbol, store.query(n.symbol, 4).rows]));
     return send(res, 200, JSON.stringify({ source, liveErr, geo: cc ?? "unknown", geoVia: via, strategy: strategySource().kind === "example" ? "example" : "private", snapshot: slim, history }));
   }
   if (url.pathname === "/api/history") {
@@ -142,6 +176,73 @@ http.createServer(async (req, res) => {
     try { return send(res, 200, JSON.stringify(await whyReverted(rpc, h as `0x${string}`))); }
     catch (e: any) { return send(res, 400, JSON.stringify({ error: String(e?.shortMessage ?? e?.message ?? e).slice(0, 240) })); }
   }
+  if (req.method === "OPTIONS" && (url.pathname.startsWith("/api/") || url.pathname === "/mcp")) return sendX(res, 204, "");
+  const ip = clientIp(req) ?? "?";
+  // 1. Fair-value API (x402 pay-per-call; free rate-limited tier while no treasury address is configured)
+  if (url.pathname === "/api/fair" || url.pathname.startsWith("/api/fair/")) {
+    const snap = liveSnap();
+    if (!snap) return sendX(res, 503, JSON.stringify({ error: "live fair value not ready yet; try again in a few seconds", payments: paymentInfo(X402) }));
+    const sym = decodeURIComponent(url.pathname.slice("/api/fair/".length) || "");
+    const n = sym ? findName(snap, sym) : null;
+    if (sym && !n) return sendX(res, 404, JSON.stringify({ error: "unknown symbol", supported: snap.names.map((x: any) => x.symbol) }));
+    const resourceUrl = origin(req) + url.pathname;
+    const g = await gate(X402, req.headers, resourceUrl, over("fair:" + ip, X402.freePerMin));
+    if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
+    const body = n ? { ...fairPayload(snap, n, { origin: origin(req), corporate: corporateOf(n) }), partners: badgesOf(n), payments: paymentInfo(X402) }
+      : { timestamp: snap.ts, block: snap.block, session: snap.session, count: snap.names.length, stocks: snap.names.map((x: any) => gapRow(x, origin(req))), payments: paymentInfo(X402) };
+    if (g.kind === "paid") {
+      const st = await g.settle();
+      if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+    }
+    return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
+  }
+  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? X402.facilitator : null, endpoints: ["/api/fair", "/api/fair/{symbol}"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  // 3. MCP server for agents (Bankr, Claude, any MCP client)
+  if (url.pathname === "/mcp") {
+    if (req.method === "GET") return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless)" }), { Allow: "POST" });
+    if (req.method !== "POST") return sendX(res, 405, JSON.stringify({ error: "method not allowed" }), { Allow: "POST" });
+    if (over("mcp:" + ip, 60)) return sendX(res, 429, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "rate limited: 60 requests per minute" } }));
+    let body: any; try { body = JSON.parse(await readBody(req)); } catch { return sendX(res, 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })); }
+    const r = handleMcp(body, { snap: liveSnap, origin: origin(req), corporate: corporateOf, badges: badgesOf });
+    return r.json ? sendX(res, r.status, JSON.stringify(r.json)) : sendX(res, r.status, "");
+  }
+  if (url.pathname === "/api/mcp/tools") return sendX(res, 200, JSON.stringify({ endpoint: origin(req) + "/mcp", transport: "streamable-http", tools: TOOLS }));
+  // 2. Below-fair alerts (no accounts, no personal data)
+  if (url.pathname === "/api/alerts" && req.method === "POST") {
+    if (over("alert-new:" + ip, 5)) return sendX(res, 429, JSON.stringify({ error: "rate limited; try again in a minute" }));
+    try {
+      const b = JSON.parse((await readBody(req, 2048)) || "{}");
+      const s2 = alerts.create(String(b.symbol ?? "*"), Number(b.bps), cfg.names.map((x) => x.symbol));
+      return sendX(res, 201, JSON.stringify({ ...s2, feed: `${origin(req)}/alerts/${s2.id}.xml`, json: `${origin(req)}/api/alerts/${s2.id}`, manage: `${origin(req)}/alerts?id=${s2.id}` }));
+    } catch (e: any) { return sendX(res, 400, JSON.stringify({ error: String(e?.message ?? e).slice(0, 160) })); }
+  }
+  const am = url.pathname.match(/^\/(?:api\/alerts|alerts)\/([0-9a-f]{32})(\.xml)?$/);
+  if (am) {
+    const sub = alerts.get(am[1]);
+    if (!sub) return sendX(res, 404, JSON.stringify({ error: "no such alert" }));
+    if (req.method === "DELETE") { alerts.remove(sub.id); return sendX(res, 200, JSON.stringify({ deleted: true })); }
+    const ev = alertEvents(store, sub.symbol, sub.bps, origin(req));
+    if (am[2]) return sendX(res, 200, atom(`${origin(req)}/alerts/${sub.id}.xml`, `NAVigator: ${sub.symbol === "*" ? "any stock" : sub.symbol} ≥ ${sub.bps} bps below fair`, ev, origin(req)), {}, "application/atom+xml; charset=utf-8");
+    return sendX(res, 200, JSON.stringify({ ...sub, feed: `${origin(req)}/alerts/${sub.id}.xml`, events: ev }));
+  }
+  if (url.pathname === "/alerts/feed.xml" || url.pathname === "/api/alerts/events") {
+    const sym = url.searchParams.get("symbol") || "*"; const bps = Math.min(2000, Math.max(5, Number(url.searchParams.get("bps") ?? 30) || 30));
+    const known = sym === "*" ? "*" : cfg.names.find((x) => x.symbol.toLowerCase() === sym.toLowerCase())?.symbol;
+    if (!known) return sendX(res, 404, JSON.stringify({ error: "unknown symbol" }));
+    const ev = alertEvents(store, known, bps, origin(req));
+    if (url.pathname.endsWith(".xml")) return sendX(res, 200, atom(`${origin(req)}/alerts/feed.xml?symbol=${known}&bps=${bps}`, `NAVigator: ${known === "*" ? "any stock" : known} ≥ ${bps} bps below fair`, ev, origin(req)), {}, "application/atom+xml; charset=utf-8");
+    return sendX(res, 200, JSON.stringify({ symbol: known, bps, subscriptions: alerts.count(), events: ev }));
+  }
+  // 4. Partner badges + 5. best fills
+  if (url.pathname === "/api/partners") {
+    const snap = current().snap;
+    return sendX(res, 200, JSON.stringify({ updated: partners.c.eventsAt, badges: Object.fromEntries((snap?.names ?? []).map((n: any) => [n.symbol, badgesOf(n)])) }));
+  }
+  if (url.pathname === "/api/fills") {
+    if (!fills) return sendX(res, 200, JSON.stringify({ enabled: false, reason: "BUILDER_CODE not configured", fills: [] }));
+    return sendX(res, 200, JSON.stringify({ enabled: true, code: CODE, ...fills.board() }));
+  }
   if (url.pathname === "/api/sim") {
     const sim = readJson<any>(path.join(DATA_DIR, "sim", "latest-sim.json"), null) ?? readJson<any>(path.join(DATA_DIR, "demo", "sim.json"), null);
     return send(res, 200, JSON.stringify(sim));
@@ -154,11 +255,12 @@ http.createServer(async (req, res) => {
   if (url.pathname === "/api/meta") {
     return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
-  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html" };
+  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html" };
+  if (url.pathname === "/skill.md" || url.pathname === "/skills/navigator/SKILL.md") { const f = path.join(ROOT, "skills", "navigator", "SKILL.md"); if (fs.existsSync(f)) return sendX(res, 200, fs.readFileSync(f, "utf8"), {}, "text/markdown; charset=utf-8"); }
   const file = pages[url.pathname] ?? url.pathname.slice(1);
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));
   if (p.startsWith(PUB) && fs.existsSync(p) && fs.statSync(p).isFile()) {
-    const type = p.endsWith(".html") ? "text/html; charset=utf-8" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".css") ? "text/css" : p.endsWith(".png") ? "image/png" : p.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream";
+    const type = p.endsWith(".html") ? "text/html; charset=utf-8" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".css") ? "text/css" : p.endsWith(".png") ? "image/png" : p.endsWith(".svg") ? "image/svg+xml" : p.endsWith(".md") ? "text/markdown; charset=utf-8" : p.endsWith(".json") ? "application/json" : "application/octet-stream";
     res.writeHead(200, { "Content-Type": type, "Cache-Control": p.endsWith(".png") || p.includes("/icons/") ? "public, max-age=3600" : "no-store" });
     return void res.end(fs.readFileSync(p));
   }

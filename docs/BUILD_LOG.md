@@ -21,3 +21,10 @@
 - Found on a mainnet fork: the pools' afterSwap hook reverts `IG` if the wallet's gas estimate is tight, so prepared swaps carry an explicit 750k gas limit (real use is about 360-435k).
 - Fork test: 3 tokens × buy/sell. Fills matched the quote exactly in 5 of 6 swaps; one was 0.27 bps lower because the dynamic fee moved, and it stayed inside the slippage floor. The minimum-received guard reverts with "Too little received". The stats scanner found exactly the 6 attributed swaps among the router swaps it checked.
 - /stats counts attributed swaps from chain logs; /history keeps a persistent pool-vs-fair chart.
+
+## 2026-12-01 evening: agents, alerts, partners, 30 stocks
+- Fair-value API `/api/fair/{symbol}` with x402 v2 pay-per-call built in (off until a treasury address is set; 402 flow tested against a mocked facilitator and the public x402.org Base Sepolia facilitator, which rejects an unsigned payment as expected; no keys or funds used).
+- MCP server at `/mcp` (get_gap, get_fair_value, get_swap_link, list_stocks) and a Bankr skill in `skills/navigator/`.
+- Below-fair alerts as private Atom feeds; partner badges via Proof of Stock and keldrin, plus a dividend warning (NVDA $0.25 record Dec 2, multiplier change expected Dec 23, ~16 bps).
+- Best-fills leaderboard from chain data. First entry: the first real Fair Swap, 0xbc319f… (5 USDC -> NVDAc), filled better than fair.
+- Fair Swap now quotes 30 Coinbase stocks (every one with a HIP-3 perp and an Aerodrome pool with >= $50k a side). Found that public RPCs cap eth_getLogs at 10 addresses, so log scans now go in groups of 10; a pool that fails to load is skipped instead of failing the snapshot.

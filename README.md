@@ -93,6 +93,26 @@ All code in this repo was written from 2026-11-30 onward for Stocks Maxxing. Two
 - **`/history`** is the pool vs fair vs NAV chart with a premium panel and US-hours shading. The server appends one point per minute to `PERSIST_DIR/history/*.jsonl` (a Railway volume) on top of a seed exported from the local recorder (`npm run history:export`).
 - **Tests:** `npm run test:swap-fork` runs against a local anvil fork of Base mainnet. It refuses any non-anvil RPC and uses an impersonated throwaway address and a test code. It checks quote == fill, slippage-guard reverts, suffix decode, exact approvals, and that the stats scanner finds exactly the attributed swaps.
 
+## For agents: fair-value API (x402), MCP server, Bankr skill
+
+One fair value (Hyperliquid HIP-3 perp x Coinbase share multiplier vs the Aerodrome pool, one Base block), three ways in. Docs page: `/agents`.
+
+| | |
+|---|---|
+| `GET /api/fair/{symbol}` | Fair value, pool price, gap in bps, NAV, upcoming corporate action, partner checks, sources, Fair Swap link |
+| `GET /api/fair` | Every supported stock, compact |
+| `POST /mcp` | MCP server (Streamable HTTP, stateless, read-only): `get_gap`, `get_fair_value`, `get_swap_link`, `list_stocks` |
+| `skills/navigator/` | Bankr skill (`SKILL.md` + `catalog.json`): `install the navigator skill from https://github.com/DeepFriedDog/NAVigator/tree/main/skills/navigator` |
+
+**x402 pay-per-call** (`src/api/x402.ts`) follows the [x402 v2 spec](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md): `exact` scheme, USDC (EIP-3009) on Base, base64 `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` / `PAYMENT-RESPONSE` headers, facilitator `/verify` before the response and `/settle` after. The server never holds a key. Payments are **off until `X402_PAY_TO` is set**; until then the API is a free tier (30 calls/min/IP) and says `"payments": {"status": "coming soon"}`. To switch on: set `X402_PAY_TO` (treasury address), and for Base mainnet `X402_FACILITATOR_URL` to a mainnet facilitator (the public x402.org facilitator is testnet-only; the CDP facilitator needs CDP API credentials via `X402_FACILITATOR_HEADERS`). Test on Base Sepolia with `X402_NETWORK=eip155:84532`.
+
+## Below-fair alerts, partner badges, best fills, 30 stocks
+
+- **Alerts** (`/alerts`, `src/alerts/alerts.ts`): pick a stock and a bps threshold, get a private Atom feed (`/alerts/<id>.xml`) for any feed reader, Telegram/Discord/Slack RSS bot or IFTTT; each entry has a one-click Fair Swap link. A subscription stores only `{id, symbol, bps}`. Public feeds: `/alerts/feed.xml?symbol=NVDAc&bps=30`. Alerts fire on the crossing and re-arm at half the threshold. A Telegram bot DM or email channel would need a bot token / mail provider credentials and is not enabled.
+- **Partner badges** next to each quote (`src/partners/badges.ts`), from public free endpoints only, cached and rate-limited: issuer-list / look-alike check via [Proof of Stock](https://proofofstock.com) (`/verify`), identity + NAV checks and upcoming dividends via [keldrin](https://usekeldrin.co) (`/v1/assets/{token}/check`, `/v1/events`). Dividend warning: from the record (ex) date until the issuer raises the token multiplier, the perp trades ex-dividend, so HIP-3 fair reads low by about dividend / price (NVDA $0.25 = ~16 bps); the API also returns `dividendAdjustedFair`.
+- **Best fills** (`/fills`, `src/stats/fills.ts`): every attributed Fair Swap scored by fill price (from its `Swap` log) vs fair value at block time; wallets shortened.
+- **30 stocks**: `npm run discover:pools` lists every Coinbase stock with a HIP-3 perp and an Aerodrome USDC pool, with two-sided depth. Config keeps those with >= $50k on both sides and >= $1M HIP-3 daily volume (30 of 33 found). `lp: true` marks the three names in the LP strategy / paper sim; all 30 are quoted by Fair Swap, the API, alerts and stats.
+
 ## Strategy config is private
 
 NAVigator's engine is open source (MIT), but its tuned strategy parameters are not.

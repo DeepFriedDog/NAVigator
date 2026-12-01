@@ -214,3 +214,5 @@ label.chk.need input{box-shadow:0 0 0 2px var(--c-bg),0 0 0 4px var(--c-accent)}
 .sess details{display:inline}
 .sess summary{display:inline;cursor:pointer;color:var(--c-link)}
 .paper-img{width:100%;border-radius:var(--r-md);margin-top:var(--s-3)}
+/* seven main tabs: let the header nav scroll sideways between phone and wide desktop instead of wrapping */
+@media (max-width:1100px) and (min-width:481px){nav.tabs{overflow-x:auto;scrollbar-width:none;min-width:0;flex:0 1 auto}nav.tabs a{white-space:nowrap}}
