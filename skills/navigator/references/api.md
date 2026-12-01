@@ -1,0 +1,41 @@
+# NAVigator API reference
+
+Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key.
+
+| Route | What |
+|---|---|
+| `GET /api/fair` | Every supported stock: `symbol, fair, poolPrice, gapBps, fairSource, swapUrl` |
+| `GET /api/fair/{symbol}` | One stock, full record (below). `symbol` = `NVDAc`, `NVDA` or the token address |
+| `GET /api/x402` | Payment status (`coming soon` or `live`, price, network, payTo) |
+| `POST /mcp` | MCP server (JSON-RPC 2.0, Streamable HTTP, stateless) |
+| `GET /alerts/feed.xml?symbol=NVDAc&bps=30` | Atom feed of below-fair alerts (`symbol=*` for any stock) |
+| `POST /api/alerts` `{"symbol":"NVDAc","bps":30}` | Create a private alert feed; returns `feed` URL |
+| `GET /api/fills` | Best-fills leaderboard (Fair Swaps vs fair value at block time) |
+
+## `GET /api/fair/{symbol}`
+
+```json
+{
+  "symbol": "NVDAc", "token": "0xb20000000000000000000078ee7ce2fE4908108C", "chainId": 8453,
+  "fair": 157.4046, "fairSource": "HL_ORACLE", "perShare": 157.32, "multiplier": 1.000538,
+  "poolPrice": 157.3592, "gapBps": -2.88, "verdict": "pool below fair (cheap to buy)",
+  "pool": { "address": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC", "venue": "Aerodrome Slipstream", "feeBps": 2.78 },
+  "nav": { "price": 156.94, "source": "chainlink", "ageSec": 287, "fresh": true, "vsFairBps": -29.7 },
+  "hyperliquid": { "coin": "xyz:NVDA", "mid": 157.185, "oracle": 157.32, "bookSpreadBps": 0.64, "dayVolumeUsd": 309318560 },
+  "corporateAction": { "type": "dividend", "perShare": 0.25, "recordDate": "2026-12-02", "expectedAdjustmentDate": "2026-12-23",
+                       "pendingBps": 15.9, "pendingNow": false, "dividendAdjustedFair": null, "source": "keldrin", "url": "https://www.sec.gov/..." },
+  "flags": [], "paused": false, "session": "regular", "block": 64739949, "timestamp": "2026-12-01T15:19:06.159Z",
+  "swapUrl": "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy",
+  "sources": [ { "name": "Hyperliquid HIP-3 (trade.xyz)", "url": "..." }, "..." ],
+  "partners": { "proofOfStock": { "listed": true, "via": "via Proof of Stock" }, "keldrin": { "status": "all_checks_passed", "via": "via keldrin" } },
+  "payments": { "status": "coming soon" }
+}
+```
+
+## x402 (when live)
+
+1. `GET /api/fair/NVDAc` over the free tier → `402` with header `PAYMENT-REQUIRED: base64({x402Version:2, accepts:[{scheme:"exact", network:"eip155:8453", amount:"1000", asset:USDC, payTo, maxTimeoutSeconds:60, extra:{name:"USD Coin",version:"2"}}]})`
+2. Sign an EIP-3009 `transferWithAuthorization` for that amount to `payTo`, retry with `PAYMENT-SIGNATURE: base64(PaymentPayload)`.
+3. `200` with `PAYMENT-RESPONSE: base64({success, transaction, network, payer})`.
+
+Spec: https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md
