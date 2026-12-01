@@ -5,7 +5,8 @@
  *     user's USDC *approval* (+ 0.103603 USDC network fee paid in USDC). It succeeds; no swap was in it.
  *  2. On that post-approval state, the user's swap fails with "IG" when the gas limit is set the way a relayer / tight
  *     estimator sets it, and succeeds with NAVigator's explicit 750k limit.
- *  3. At the latest block, the fixed flow (explicit 750k gas, exact approval already in place) succeeds from the
+ *  3. At block 64,650,183 (after the approval, before the user added ETH and made the first real swap 0xbc319f…; pinned so
+ *     later wallet activity can't change the result; FORK_STEP3_BLOCK=latest to use the head), the fixed flow (explicit 750k gas, exact approval already in place) succeeds from the
  *     user's address, and the gas pre-flight flags the 0-ETH wallet (the fix blocks that path before any approval).
  *   anvil --fork-url <archive-capable Base RPC> --port 8545 &   then   FORK_RPC=http://127.0.0.1:8545 npx tsx scripts/test-incident-4ff374.ts
  */
@@ -85,11 +86,12 @@ ok(tight.status === "reverted" && why2?.reason === "IG", `even the node's own et
 await test.revert({ id: snap3 });
 ok(decodeRevert("0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000024947000000000000000000000000000000000000000000000000000000000000") === "IG", "decodeRevert() turns raw revert data into \"IG\"");
 
-// ---------- 3. latest block: the fixed flow from the user's address ----------
-await test.reset({ jsonRpcUrl: UPSTREAM });
-console.log(`fork reset to latest block ${await pub.getBlockNumber()}`);
+// ---------- 3. pinned post-approval block (or latest): the fixed flow from the user's address ----------
+const STEP3 = process.env.FORK_STEP3_BLOCK ?? "64650183";
+await test.reset(STEP3 === "latest" ? { jsonRpcUrl: UPSTREAM } : { jsonRpcUrl: UPSTREAM, blockNumber: BigInt(STEP3) });
+console.log(`fork reset to block ${await pub.getBlockNumber()} (${STEP3 === "latest" ? "latest" : "pinned: approval in place, wallet still 0 ETH"})`);
 const gMain = await gasCheck(up, USER, false);
-console.log(`mainnet pre-flight for ${USER}: ${gMain.ethWei} wei ETH, needs ${gMain.gasWeiNeeded} wei (${Number(gMain.gasWeiNeeded) / 1e18} ETH) -> enoughGas=${gMain.enoughGas}`);
+console.log(`mainnet pre-flight today for ${USER} (informational): ${gMain.ethWei} wei ETH, needs ${gMain.gasWeiNeeded} wei (${Number(gMain.gasWeiNeeded) / 1e18} ETH) -> enoughGas=${gMain.enoughGas}`);
 const g0 = await gasCheck(pub, USER, false);
 ok(g0.ethWei === 0n && !g0.enoughGas, `gas pre-flight flags the wallet as it is on mainnet: ${g0.ethWei} wei ETH < ${g0.gasWeiNeeded} needed -> UI blocks before any approval`);
 await test.setBalance({ address: USER, value: g0.gasWeiNeeded }); // fork-only: as if the user added a few cents of ETH
@@ -103,7 +105,7 @@ ok(txs.length === 1 && txs[0].kind === "swap" && Attribution.fromData(txs[0].dat
 const nBefore = (await pub.readContract({ address: n2.token, abi: ERC20_ABI, functionName: "balanceOf", args: [USER] })) as bigint;
 const fin = await send(USER, txs[0].to, txs[0].data, BigInt(txs[0].gas));
 const got = ((await pub.readContract({ address: n2.token, abi: ERC20_ABI, functionName: "balanceOf", args: [USER] })) as bigint) - nBefore;
-ok(fin.status === "success" && got >= mo2, `fixed flow at latest block: swap 10 USDC -> ${got} raw NVDAc (quote ${q2.amountOut}, min ${mo2}), gas ${fin.gasUsed} of ${BigInt(txs[0].gas)}`);
+ok(fin.status === "success" && got >= mo2, `fixed flow at step-3 block: swap 10 USDC -> ${got} raw NVDAc (quote ${q2.amountOut}, min ${mo2}), gas ${fin.gasUsed} of ${BigInt(txs[0].gas)}`);
 const ethSpent = g0.gasWeiNeeded - (await pub.getBalance({ address: USER }));
 ok(ethSpent > 0n && ethSpent <= g0.gasWeiNeeded, `gas paid from the added ETH: ${ethSpent} wei (within the pre-flight amount)`);
 console.log(fails ? `${fails} FAILED` : "ALL PASS");

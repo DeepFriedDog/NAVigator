@@ -44,7 +44,9 @@ ok((await pub.readContract({ address: cfg.swap.usdc, abi: ERC20_ABI, functionNam
 
 ok((() => { try { buildSwapTxs(cfg, { symbol: "X", pool: cfg.names[0].pool, token: cfg.swap.usdc, tickSpacing: 10, tokenDecimals: 8 }, { owner: USER, side: "buy", amountInRaw: 1n, amountOutMinRaw: 1n, deadline: 0, needsApproval: false }, null); return false; } catch { return true; } })(), "no Builder Code => build refused (swaps disabled)");
 
-for (const nm of cfg.names) {
+// default: the swap-enabled core names (as before the 30-stock expansion); FORK_ALL=1 runs every configured name
+const forkNames = process.env.FORK_ALL === "1" ? cfg.names : cfg.names.filter((x) => x.lp);
+for (const nm of forkNames) {
   const token = (await pub.readContract({ address: nm.pool, abi: POOL, functionName: "token1" })) as `0x${string}`;
   const n: SwapName = { symbol: nm.symbol, pool: nm.pool, token, tickSpacing: Number(await pub.readContract({ address: nm.pool, abi: POOL, functionName: "tickSpacing" })), tokenDecimals: 8 };
   for (const side of ["buy", "sell"] as const) {
@@ -53,14 +55,16 @@ for (const nm of cfg.names) {
     const q = await quote(pub, cfg, n, side, amountIn);
     const mo = minOut(BigInt(q.amountOut), 50);
     const deadline = Number((await pub.getBlock()).timestamp) + 300;
-    // slippage guard: demand 1 unit more than the exact quote -> must revert
-    const greedy = buildSwapTxs(cfg, n, { owner: USER, side, amountInRaw: amountIn, amountOutMinRaw: BigInt(q.amountOut) + 1n, deadline, needsApproval: true }, SUFFIX);
+    // slippage guard (below): demand 1 unit more than the exact quote -> must revert
     const txs = buildSwapTxs(cfg, n, { owner: USER, side, amountInRaw: amountIn, amountOutMinRaw: mo, deadline, needsApproval: true }, SUFFIX);
     ok(txs.every((t) => t.data.endsWith(SUFFIX.slice(2)) && Attribution.fromData(t.data)?.codes?.[0] === CODE), `${n.symbol} ${side}: every prepared tx ends with the ERC-8021 suffix and decodes to ${CODE}`);
     const r1 = await sendPrepared(txs[0]);
     const allowance = await pub.readContract({ address: tokenIn, abi: ERC20_ABI, functionName: "allowance", args: [USER, cfg.swap.router] });
     ok(r1.status === "success" && allowance === amountIn, `${n.symbol} ${side}: approve (with suffix) succeeded; allowance == amountIn exactly`);
-    const sim = await pub.call({ account: USER, to: greedy[1].to, data: greedy[1].data }).then(() => "no revert").catch((e) => "reverted: " + String(e.shortMessage ?? e.message).split("\n")[0].slice(0, 80));
+    // re-quote at the post-approve state: the dynamic fee can move once a block is mined, so quote+1 must use the current quote
+    const q2 = await quote(pub, cfg, n, side, amountIn);
+    const greedyNow = buildSwapTxs(cfg, n, { owner: USER, side, amountInRaw: amountIn, amountOutMinRaw: BigInt(q2.amountOut) + 1n, deadline, needsApproval: true }, SUFFIX);
+    const sim = await pub.call({ account: USER, to: greedyNow[1].to, data: greedyNow[1].data }).then(() => "no revert").catch((e) => "reverted: " + String(e.shortMessage ?? e.message).split("\n")[0].slice(0, 80));
     ok(sim.startsWith("reverted"), `${n.symbol} ${side}: minOut = quote+1 is rejected by the router (${sim})`);
     const before = (await pub.readContract({ address: tokenOut, abi: ERC20_ABI, functionName: "balanceOf", args: [USER] })) as bigint;
     const r2 = await sendPrepared(txs[1]);
