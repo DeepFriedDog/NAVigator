@@ -5,7 +5,7 @@
  * ERC-8021 Builder Code suffix (docs.base.org/specifications/builder-codes); with no BUILDER_CODE set,
  * building is refused, so no swap can go out unattributed.
  */
-import { encodeFunctionData, parseAbi, type PublicClient } from "viem";
+import { createPublicClient, encodeFunctionData, http, parseAbi, type PublicClient } from "viem";
 import type { Config } from "../config.js";
 import { dataSuffix } from "../attribution/builderCode.js";
 
@@ -98,4 +98,67 @@ export async function allowanceAndBalance(client: PublicClient, cfg: Config, tok
     client.readContract({ address: token, abi: ERC20_ABI, functionName: "balanceOf", args: [owner] }) as Promise<bigint>,
   ]);
   return { allowance, balance };
+}
+
+/**
+ * Gas pre-flight. Incident 2026-12-01 (tx 0x4ff37421…): a MetaMask smart account with 0 ETH on Base paid the network fee
+ * in USDC through MetaMask's relayer. The relayer ignores the dapp's gas field and sets its own limit (≈ simulated use × 1.1).
+ * Aerodrome's DynamicSwapFeeHook does `require(gasleft() > recordCallGasLimit, "IG")` (limit = 250,000) before a call that uses
+ * far less, so any limit derived from gas *used* (or a tight eth_estimateGas) reverts with "IG". The approval (no hook) went
+ * through, the swap was rejected before broadcast. With ETH for gas, wallets send our explicit 750k limit and the swap works.
+ */
+export const HOOK_MIN_GASLEFT = 250_000n;
+export async function gasCheck(client: PublicClient, owner: `0x${string}`, needsApproval: boolean) {
+  const [ethWei, gasPrice] = await Promise.all([client.getBalance({ address: owner }), client.getGasPrice()]);
+  const gasUnits = GAS.swap + (needsApproval ? GAS.approve : 0n);
+  const gasWeiNeeded = gasUnits * gasPrice * 2n; // 2x headroom for base-fee moves (+ L1 data fee is tiny on Base)
+  return { ethWei, gasWeiNeeded, enoughGas: ethWei >= gasWeiNeeded };
+}
+
+/** Plain-words hints for revert reasons seen on this route. */
+export const REVERT_HINTS: Record<string, string> = {
+  IG: "the pool's fee hook needs more gas than your wallet allowed (gas limit set too low)",
+  "Too little received": "the price moved past your max slippage before the swap was included",
+  "Transaction too old": "the 5-minute deadline passed before the swap was included",
+  STF: "the router couldn't pull your tokens (allowance or balance too low)",
+  SPL: "price limit hit",
+  LOK: "pool locked (reentrancy guard)",
+};
+/** Decode Error(string) / Panic(uint256) revert data; returns null if it isn't one of those. */
+export function decodeRevert(data: string | null | undefined): string | null {
+  if (!data || !/^0x[0-9a-fA-F]*$/.test(data)) return null;
+  const d = data.toLowerCase();
+  if (d.startsWith("0x08c379a0") && d.length >= 138) {
+    const len = Number(BigInt("0x" + d.slice(74, 138)));
+    const hex = d.slice(138, 138 + len * 2);
+    return Buffer.from(hex, "hex").toString("utf8");
+  }
+  if (d.startsWith("0x4e487b71") && d.length >= 74) return `panic 0x${BigInt("0x" + d.slice(10, 74)).toString(16)}`;
+  return d.length > 2 ? `custom error ${d.slice(0, 10)}` : null;
+}
+/** Re-run a mined tx with eth_call at its block (state before it) and its own gas limit; returns the decoded reason. */
+export async function whyReverted(client: PublicClient, hash: `0x${string}`, traceRpc: string | null = process.env.TRACE_RPC_URL ?? "https://base.drpc.org") {
+  const [tx, rc] = await Promise.all([client.getTransaction({ hash }), client.getTransactionReceipt({ hash })]);
+  const base = { hash, status: rc.status, gasUsed: rc.gasUsed.toString(), gasLimit: tx.gas.toString(), to: tx.to, from: tx.from };
+  if (rc.status === "success") return { ...base, reason: null, hint: null };
+  // 1) exact: trace the mined tx (debug_traceTransaction on the given client, else a public tracing RPC)
+  const tracers: PublicClient[] = [client, ...(traceRpc ? [createPublicClient({ transport: http(traceRpc, { timeout: 20_000 }) }) as PublicClient] : [])];
+  for (const t of tracers) {
+    try {
+      const tr: any = await t.request({ method: "debug_traceTransaction", params: [hash, { tracer: "callTracer" }] } as any);
+      let found: string | null = null;
+      const walk = (c: any) => { if (found) return; for (const x of c.calls ?? []) walk(x); if (!found && c.error && c.output && c.output !== "0x") found = decodeRevert(c.output); };
+      walk(tr); if (!found && tr?.error) found = tr.revertReason ?? (tr.error === "out of gas" ? "out of gas" : null);
+      if (found) return { ...base, reason: found, hint: REVERT_HINTS[found] ?? null, via: "trace" };
+    } catch { /* tracing not offered by this RPC */ }
+  }
+  // 2) approximate: re-run with eth_call on the parent block with the tx's own gas limit
+  try {
+    await client.request({ method: "eth_call", params: [{ from: tx.from, to: tx.to!, data: tx.input, gas: `0x${tx.gas.toString(16)}`, value: `0x${tx.value.toString(16)}` }, `0x${(rc.blockNumber - 1n).toString(16)}`] } as any);
+    return { ...base, reason: null, hint: null, via: "eth_call replay succeeded; reason unknown" };
+  } catch (e: any) {
+    const data = e?.cause?.data ?? e?.data ?? e?.details?.match?.(/0x[0-9a-fA-F]{8,}/)?.[0];
+    const reason = decodeRevert(typeof data === "string" ? data : data?.data) ?? (String(e?.details ?? e?.shortMessage ?? e?.message ?? "").match(/reverted(?: with reason)?:?\s*(.*)$/i)?.[1] || null);
+    return { ...base, reason, hint: reason ? REVERT_HINTS[reason] ?? null : null, via: "eth_call replay" };
+  }
 }

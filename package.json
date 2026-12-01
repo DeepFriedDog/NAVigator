@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "plan": "tsx src/exec/lp-dryrun.ts",
     "history:export": "tsx scripts/export-history.ts",
-    "test:swap-fork": "tsx scripts/test-swap-fork.ts"
+    "test:swap-fork": "tsx scripts/test-swap-fork.ts",
+    "test:incident-4ff374": "tsx scripts/test-incident-4ff374.ts"
   },
   "dependencies": {
     "geoip-country": "^5.0.202611280456",

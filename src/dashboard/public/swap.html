@@ -76,7 +76,7 @@
 const BASE = "0x2105";
 const AT = 0.5; // bps: display threshold for "at fair" in the hero
 const ICONS = { metamask: "/icons/metamask.svg", phantom: "/icons/phantom.svg", coinbase: "/icons/coinbase.svg" };
-let meta = null, snap = null, side = "buy", lastQuote = null, provider = null, account = null, walletName = null, qTimer = null, quoting = false, busy = false, qSeq = 0;
+let useCalls = false, meta = null, snap = null, side = "buy", lastQuote = null, provider = null, account = null, walletName = null, qTimer = null, quoting = false, busy = false, qSeq = 0;
 let sym = new URLSearchParams(location.search).get("symbol") || "NVDAc";
 const providers = new Map();
 let events = 0, lastWord = "";
@@ -145,6 +145,25 @@ async function requote() {
   renderEdge(); updateGo();
 }
 
+const fmtEth = (wei) => { const e = Number(BigInt(wei || "0")) / 1e18; return e >= 0.001 ? e.toFixed(4) : e.toPrecision(2); };
+// ---- wallet/RPC error -> decoded revert reason ----
+function revertData(e) {
+  for (const x of [e?.data, e?.data?.data, e?.data?.originalError?.data, e?.error?.data, e?.cause?.data, e?.cause?.cause?.data, e?.info?.error?.data]) if (typeof x === "string" && /^0x[0-9a-f]{8,}/i.test(x)) return x;
+  return (String(e?.message || "").match(/0x08c379a0[0-9a-f]+/i) || [])[0] || null;
+}
+function decodeRevert(d) {
+  if (!d) return null; d = d.toLowerCase();
+  if (d.startsWith("0x08c379a0") && d.length >= 138) { const n = Number(BigInt("0x" + d.slice(74, 138))); const hex = d.slice(138, 138 + n * 2); try { return new TextDecoder().decode(new Uint8Array(hex.match(/../g).map(h => parseInt(h, 16)))); } catch { return null; } }
+  if (d.startsWith("0x4e487b71")) return "panic 0x" + BigInt("0x" + d.slice(10, 74)).toString(16);
+  return null;
+}
+function reasonOf(e) {
+  const r = decodeRevert(revertData(e)); if (r) return r;
+  const m = String(e?.data?.message || e?.message || "").match(/(?:reverted(?: with reason(?: string)?)?|reason)[:=]?\s*['"]?([A-Za-z][\w .\-]{0,60}?)['"]?(?:$|[,.;)\n])/i);
+  return m ? m[1].trim() : null;
+}
+const hintOf = (r) => r && meta?.revertHints?.[r] ? meta.revertHints[r] : null;
+async function whyTx(h) { try { const r = await fetch("/api/swap/why?hash=" + h).then(r => r.json()); return r.reason || null; } catch { return null; } }
 function updateGo() {
   const b = $("go"), st = $("steps"), chk = $("chkRow"); chk.classList.remove("need");
   const tok = side === "buy" ? "USDC" : sym, w = lastQuote?.wallet;
@@ -155,6 +174,7 @@ function updateGo() {
   if (quoting) return set("Getting quote…", true, "Checking the pool…");
   if (!lastQuote) return set("Enter an amount", true, "Enter how much you want to swap.");
   if (w && !w.enough) return set("Insufficient balance", true, `You have ${fmt(w.balanceInHuman, side === "buy" ? 2 : 6)} ${tok}. Lower the amount or add funds.`);
+  if (!useCalls && w && w.enoughGas === false) return set("Add ETH on Base for gas", true, `Your wallet has ${Number(w.ethHuman) > 0 ? "too little" : "no"} ETH on Base for the network fee (about ${fmtEth(w.gasWeiNeeded)} ETH, a few cents, is enough). Without it, wallets pay the fee in USDC through a relayer that sets a gas limit this pool rejects ("IG"), so the swap fails. Nothing has been approved.`);
   if (!$("nonus").checked) { chk.classList.add("need"); return set("Confirm the checkbox to swap", true, "One step left: confirm the checkbox."); }
   if (w?.needsApproval) return set(`Approve ${tok}, then ${side} ${sym}`, false, `<b>Step 1 of 2</b> · approval is for exactly ${esc($("amount").value.trim())} ${tok}, not unlimited`);
   set(`${side === "buy" ? "Buy" : "Sell"} ${sym}`, false, "");
@@ -237,8 +257,13 @@ async function connect(p) {
     await ensureBase(); walletName = p.info.name;
     $("acct").textContent = `${p.info.name} · ${short(account)}`; $("acct").className = "pill ok";
     provider.on?.("accountsChanged", (a) => { account = a[0] || null; if (!account) { $("acct").textContent = "not connected"; $("acct").className = "pill"; } renderWallets(); requote(); });
+    useCalls = await smartBatch();
     log(`Connected ${short(account)}`); renderWallets(); requote();
   } catch (e) { log(e?.code === 4001 ? "You cancelled in your wallet. Nothing was sent." : `Couldn't connect: ${esc(e.message || e)}`, "bad"); }
+}
+async function smartBatch() {
+  const caps = await provider.request({ method: "wallet_getCapabilities", params: [account, [BASE]] }).catch(() => null);
+  const c = caps && (caps[BASE] || caps["8453"]); return !!c?.dataSuffix?.supported;
 }
 async function ensureBase() {
   const cid = await provider.request({ method: "eth_chainId" }); if (cid === BASE) return;
@@ -266,10 +291,11 @@ async function doSwap() {
     const l = walletList(); if (l.length === 1) return connect(l[0]);
     $("wallets").scrollIntoView({ behavior: "smooth", block: "center" }); log("Choose a wallet to connect."); return;
   }
-  busy = true; updateGo(); let lastHash = null;
+  busy = true; updateGo(); let lastHash = null, stage = "start", approvedHash = null;
   try {
     await ensureBase();
     let r = await build();
+    if (!useCalls && r.wallet && r.wallet.enoughGas === false) throw Object.assign(new Error("no ETH for gas"), { noGas: true });
     const caps = await provider.request({ method: "wallet_getCapabilities", params: [account, [BASE]] }).catch(() => null);
     const c = caps && (caps[BASE] || caps["8453"]);
     if (c?.dataSuffix?.supported) {
@@ -286,24 +312,35 @@ async function doSwap() {
         log("1 of 2 · Approve the exact amount in your wallet.", "", true);
         const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: ap.to, data: ap.data, value: "0x0", gas: ap.gas }] }); lastHash = h;
         log("Waiting for Base to confirm the approval…", "", true);
-        const rc = await waitReceipt(h); if (rc.status !== "0x1") throw Object.assign(new Error("the approval reverted"), { reverted: true });
-        log(`Approval confirmed. ${link(h)}`, "ok");
+        const rc = await waitReceipt(h); if (rc.status !== "0x1") throw Object.assign(new Error("the approval reverted"), { reverted: true, onchain: h, what: "approval" });
+        log(`Approval confirmed. ${link(h)}`, "ok"); approvedHash = h;
         r = await build(); // fresh quote + deadline after approval
       }
       const sw = r.txs.find(t => t.kind === "swap"), dOut = side === "buy" ? 6 : 2;
       log(`${ap ? "2 of 2 · " : ""}Confirm the swap in your wallet. Minimum received ${fmt(r.amountOutMinHuman, dOut)} ${side === "buy" ? sym : "USDC"}.`, "", true);
-      const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: sw.to, data: sw.data, value: "0x0", gas: sw.gas }] }); lastHash = h;
+      stage = "swap-send";
+      const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: sw.to, data: sw.data, value: "0x0", gas: sw.gas }] }); lastHash = h; stage = "swap-mined";
       log("Waiting for Base to confirm…", "", true);
       const rc = await waitReceipt(h);
-      if (rc.status !== "0x1") throw Object.assign(new Error("reverted"), { reverted: true });
+      if (rc.status !== "0x1") throw Object.assign(new Error("reverted"), { reverted: true, onchain: h, what: "swap" });
       log(`Swap confirmed. ${link(h)} · ${checker}`, "ok");
     }
     lastQuote = null; loadMarkets();
   } catch (e) {
-    const tail = lastHash ? ` ${link(lastHash)}` : "";
-    if (e?.code === 4001 || /user (rejected|denied)|rejected the request/i.test(e?.message || "")) log("You cancelled in your wallet. Nothing was sent.", "bad");
-    else if (e?.reverted || /revert|too little received/i.test(e?.message || "")) { log(`The swap didn't go through. Nothing was swapped. A reverted transaction still costs gas. You can raise max slippage in Quote details.${tail}`, "bad"); $("qtWrap").open = true; }
-    else log(`Something went wrong: ${esc(e?.message || e)}${tail}`, "bad");
+    const raw = String(e?.data?.message || e?.message || e).slice(0, 300);
+    if (raw && !e?.noGas && !e?.onchain) log(`Wallet said: ${esc(raw)}`);
+    const appr = approvedHash ? ` Your approval went through (${link(approvedHash)}), so next time it's one step.` : "";
+    if (e?.code === 4001 || /user (rejected|denied)|rejected the request/i.test(raw)) log(`You cancelled in your wallet. Nothing was sent.${appr}`, "bad");
+    else if (e?.noGas) log("Add a little ETH on Base for gas, then try again. Wallets paying the fee in USDC set a gas limit this pool rejects. Nothing was sent.", "bad");
+    else if (e?.reverted || /revert|too little received|\bIG\b|simulat/i.test(raw)) {
+      const reason = e?.onchain ? (await whyTx(e.onchain)) : reasonOf(e), hint = hintOf(reason);
+      const why = reason ? ` Reason: <b>${esc(reason)}</b>${hint ? ` — ${esc(hint)}` : ""}.` : "";
+      const where = e?.onchain ? ` A reverted transaction still costs gas. ${link(e.onchain)}` : " It was stopped before it was sent, so no gas was spent on it.";
+      const fix = reason === "IG" ? " Add a little ETH on Base so your wallet uses NAVigator's gas limit, then try again." : reason === "Too little received" ? " You can raise max slippage in Quote details." : "";
+      log(`The ${e?.what === "approval" ? "approval" : "swap"} didn't go through.${why} Nothing was swapped.${where}${fix}${appr}`, "bad");
+      if (reason === "Too little received" || !reason) $("qtWrap").open = true;
+    }
+    else log(`Something went wrong: ${esc(raw)}${lastHash ? " " + link(lastHash) : ""}${appr}`, "bad");
   } finally { busy = false; requote(); }
 }
 $("go").onclick = doSwap;

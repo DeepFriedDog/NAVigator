@@ -15,7 +15,7 @@ import { readJson } from "../util.js";
 import { builderCode, dataSuffix } from "../attribution/builderCode.js";
 import { buildMintPlan } from "../exec/lp-plan.js";
 import { makeClient } from "../data/aerodrome.js";
-import { allowanceAndBalance, buildSwapTxs, fromRaw, legs, minOut, quote, toRaw, type Side, type SwapName } from "../swap/swap.js";
+import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, legs, minOut, quote, toRaw, whyReverted, type Side, type SwapName } from "../swap/swap.js";
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
 
@@ -94,7 +94,7 @@ async function swapQuote(url: URL) {
   n.dexMid = q.midBefore;
   const owner = url.searchParams.get("owner");
   let wallet = null;
-  if (isAddr(owner)) { const ab = await allowanceAndBalance(rpc, cfg, legs(cfg, n, side).tokenIn, owner); wallet = { balanceIn: ab.balance.toString(), balanceInHuman: fromRaw(ab.balance, decIn), allowance: ab.allowance.toString(), needsApproval: ab.allowance < amountInRaw, enough: ab.balance >= amountInRaw }; }
+  if (isAddr(owner)) { const ab = await allowanceAndBalance(rpc, cfg, legs(cfg, n, side).tokenIn, owner); const g = await gasCheck(rpc, owner, ab.allowance < amountInRaw); wallet = { balanceIn: ab.balance.toString(), balanceInHuman: fromRaw(ab.balance, decIn), allowance: ab.allowance.toString(), needsApproval: ab.allowance < amountInRaw, enough: ab.balance >= amountInRaw, ethWei: g.ethWei.toString(), ethHuman: fromRaw(g.ethWei, 18), gasWeiNeeded: g.gasWeiNeeded.toString(), enoughGas: g.enoughGas }; }
   return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, swapsEnabled: !!SUFFIX } };
 }
 const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
@@ -135,6 +135,13 @@ http.createServer(async (req, res) => {
       return send(res, 200, JSON.stringify({ ...r.body, deadline, chainId: cfg.chainId, builderCode: CODE, dataSuffix: SUFFIX, txs }));
     } catch (e: any) { return send(res, 400, JSON.stringify({ error: String(e?.shortMessage ?? e?.message ?? e).slice(0, 240) })); }
   }
+  if (url.pathname === "/api/swap/why") {
+    if (limited(clientIp(req) ?? "?", 40)) return send(res, 429, JSON.stringify({ error: "rate limited; try again in a minute" }));
+    const h = url.searchParams.get("hash") ?? "";
+    if (!/^0x[0-9a-fA-F]{64}$/.test(h)) return send(res, 400, JSON.stringify({ error: "hash required" }));
+    try { return send(res, 200, JSON.stringify(await whyReverted(rpc, h as `0x${string}`))); }
+    catch (e: any) { return send(res, 400, JSON.stringify({ error: String(e?.shortMessage ?? e?.message ?? e).slice(0, 240) })); }
+  }
   if (url.pathname === "/api/sim") {
     const sim = readJson<any>(path.join(DATA_DIR, "sim", "latest-sim.json"), null) ?? readJson<any>(path.join(DATA_DIR, "demo", "sim.json"), null);
     return send(res, 200, JSON.stringify(sim));
@@ -145,7 +152,7 @@ http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify({ dryRun: true, note: "Unsigned, unsent calldata the agent would submit; recipient is a placeholder; no key exists.", plans }));
   }
   if (url.pathname === "/api/meta") {
-    return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
+    return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
   const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html" };
   const file = pages[url.pathname] ?? url.pathname.slice(1);
