@@ -174,7 +174,7 @@ function renderEdge() {
   w.textContent = word;
   if (word !== lastWord) { $("edge").setAttribute("aria-live", "polite"); lastWord = word; } else $("edge").setAttribute("aria-live", "off");
   $("edgeWhy").textContent = has
-    ? `${side === "buy" ? "You'd pay" : "You'd get"} $${fmt(q.quote.avgPx, 2)} per ${sym}. Fair value is $${fmt(q.fair, 2)}. Price impact of ${fmt(q.priceImpactBps, 1)} bps includes the ${fmt(n.poolMeta.feePips / 100, 1)} bps pool fee.`
+    ? `${side === "buy" ? "You'd pay" : "You'd get"} $${fmt(q.quote.avgPx, 2)} per ${sym}. Fair value is $${fmt(q.fair, 2)}. ${q.priceImpactBps >= n.poolMeta.feePips / 100 ? `Price impact of ${fmt(q.priceImpactBps, 1)} bps includes the ${fmt(n.poolMeta.feePips / 100, 1)} bps pool fee.` : `Price impact ${fmt(q.priceImpactBps, 1)} bps, pool fee included.`}`
     : account ? `${sym} pool $${fmt(n.dexMid)} · fair $${fmt(n.fair.price)}. Enter an amount to see your exact price.` : `${sym} pool $${fmt(n.dexMid)} · fair $${fmt(n.fair.price)}. See the price first. Connect when you're ready.`;
   const qPos = has ? (side === "buy" ? v : -v) : null;
   const k = has ? (v <= -AT ? "better" : v >= AT ? "worse" : "at") : "at";
