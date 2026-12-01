@@ -1,0 +1,409 @@
+{
+  "ts": "2026-12-01T08:12:51.860Z",
+  "tsMs": 1796112771860,
+  "block": 64611998,
+  "fromBlock": 64611923,
+  "toBlock": 64611998,
+  "gapBlocks": 0,
+  "marketOpen": false,
+  "session": "extended",
+  "sessionLabel": "US off-hours (NAV feed live 24/5)",
+  "names": [
+    {
+      "symbol": "NVDAc",
+      "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
+      "hlCoin": "xyz:NVDA",
+      "multiplier": 1.0005379395763694,
+      "paused": false,
+      "poolMeta": {
+        "feePips": 218,
+        "unstakedFeePips": 50000,
+        "tickSpacing": 10,
+        "stockIsToken1": true,
+        "dec0": 6,
+        "dec1": 8,
+        "token0": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "token1": "0xb20000000000000000000078ee7ce2fE4908108C",
+        "factory": "0x9CB220581b91b0C83223012FE69688b92aD07a76"
+      },
+      "pool_state": {
+        "sqrtPriceX96": "64102849295022698942269612942",
+        "tick": -4238,
+        "liquidity": "106637329827981",
+        "liquidityHuman": 10663732.98,
+        "initializedTicksRead": 392
+      },
+      "dexMid": 152.7582,
+      "exec": [
+        {
+          "side": "buy",
+          "usd": 1000,
+          "avgPx": 152.7927,
+          "impactBps": 2.26,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "sell",
+          "usd": 1000,
+          "avgPx": 152.7237,
+          "impactBps": 2.26,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "buy",
+          "usd": 5000,
+          "avgPx": 152.7973,
+          "impactBps": 2.56,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "sell",
+          "usd": 5000,
+          "avgPx": 152.7191,
+          "impactBps": 2.56,
+          "ticksCrossed": 0,
+          "exhausted": false
+        }
+      ],
+      "hl": {
+        "mid": 152.75,
+        "bid": 152.74,
+        "ask": 152.76,
+        "bookSpreadBps": 1.31,
+        "mark": 152.73,
+        "oracle": 152.73,
+        "funding": 0.00000625,
+        "fundingAnnPct": 5.48,
+        "dayNtlVlm": 228259209,
+        "openInterest": 2282595.0960000013,
+        "szDecimals": 3
+      },
+      "sigmaAnn": 0.766539653124191,
+      "nav": {
+        "price": 152.81142817,
+        "source": "chainlink",
+        "ageSec": 1366,
+        "fresh": true,
+        "reason": "off-hours (feed live 24/5), within 50bps of HIP-3 fair",
+        "apiPrice": 152.81142817,
+        "apiUpdatedAt": "2026-12-01T07:50:05Z",
+        "feed": "0x04689a41629776563E6822F76f2e57D148d28513"
+      },
+      "fair": {
+        "price": 152.8322,
+        "source": "HL_MID",
+        "hlPerShare": 152.75,
+        "hlFair": 152.8322,
+        "navVsHlBps": -1.36,
+        "dexVsFairBps": -4.84,
+        "flags": []
+      },
+      "quote": {
+        "status": "QUOTE",
+        "reservation": 152.83217027029042,
+        "halfWidthBps": 81.89974937460295,
+        "sigmaAnn": 0.766539653124191,
+        "lowerTick": -4330,
+        "upperTick": -4150,
+        "lowerPx": 151.4339319919802,
+        "upperPx": 154.18428416669605,
+        "stockShareAtMid": 0.5162300048144173,
+        "dexVsFairBps": -4.840714091425714,
+        "gapSignal": "DEX_CHEAP"
+      },
+      "hedgeExample": {
+        "targetPerpShares": -3.381211247296474,
+        "currentPerpShares": 0,
+        "tradeShares": -3.381,
+        "tradeNotionalUsd": 516.3801299999999,
+        "estFeeUsd": 0.4647421169999999,
+        "fundingHourlyUsd": 0.0032273758124999993,
+        "action": "SELL"
+      },
+      "swaps": [
+        {
+          "pool": "0xf668e21993f0acd7ab00bb1cfbaed0df28a3c8ec",
+          "block": 64611967,
+          "tx": "0x3a97af00a3d45b9e2b837983426f1257d9d2a9519de43c7ab67c21029fa50090",
+          "logIndex": 2,
+          "amount0": "1000186822",
+          "amount1": "-654679625",
+          "sqrtPriceX96": "64104142726801429650372010482",
+          "liquidity": "106637329827981",
+          "tick": -4237
+        },
+        {
+          "pool": "0xf668e21993f0acd7ab00bb1cfbaed0df28a3c8ec",
+          "block": 64611982,
+          "tx": "0x1e24c16a50908400a55e49fc02524fccc4f7430ac993053f424e825505fa726d",
+          "logIndex": 5,
+          "amount0": "744869916",
+          "amount1": "-487553615",
+          "sqrtPriceX96": "64103780489889145491852099584",
+          "liquidity": "106637329827981",
+          "tick": -4237
+        },
+        {
+          "pool": "0xf668e21993f0acd7ab00bb1cfbaed0df28a3c8ec",
+          "block": 64611982,
+          "tx": "0xacd433df1f440bb664c5406da07c56bd1fe5b3cfb619e14ef61435f238ab4f19",
+          "logIndex": 63,
+          "amount0": "1472344925",
+          "amount1": "-963705208",
+          "sqrtPriceX96": "64103064487406395118947260591",
+          "liquidity": "106637329827981",
+          "tick": -4238
+        },
+        {
+          "pool": "0xf668e21993f0acd7ab00bb1cfbaed0df28a3c8ec",
+          "block": 64611989,
+          "tx": "0x1d389e316b53d35fc2bfd5d34b49fd42d0028181def00ea6f8438bade10a77d9",
+          "logIndex": 49,
+          "amount0": "442541806",
+          "amount1": "-289638689",
+          "sqrtPriceX96": "64102849295022698942269612942",
+          "liquidity": "106637329827981",
+          "tick": -4238
+        }
+      ]
+    },
+    {
+      "symbol": "GOOGLc",
+      "token": "0xb2000000000000000000002D0BA3164cc74f58B7",
+      "pool": "0x16c70F04C3080a127486Cdf5a4C33c066bBF47C3",
+      "hlCoin": "xyz:GOOGL",
+      "multiplier": 1.0003771186767842,
+      "paused": false,
+      "poolMeta": {
+        "feePips": 158,
+        "unstakedFeePips": 50000,
+        "tickSpacing": 10,
+        "stockIsToken1": true,
+        "dec0": 6,
+        "dec1": 8,
+        "token0": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "token1": "0xb2000000000000000000002D0BA3164cc74f58B7",
+        "factory": "0x9CB220581b91b0C83223012FE69688b92aD07a76"
+      },
+      "pool_state": {
+        "sqrtPriceX96": "46041956113453045612452323058",
+        "tick": -10857,
+        "liquidity": "46840919669762",
+        "liquidityHuman": 4684091.97,
+        "initializedTicksRead": 245
+      },
+      "dexMid": 296.109,
+      "exec": [
+        {
+          "side": "buy",
+          "usd": 1000,
+          "avgPx": 296.1595,
+          "impactBps": 1.7,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "sell",
+          "usd": 1000,
+          "avgPx": 296.0586,
+          "impactBps": 1.7,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "buy",
+          "usd": 5000,
+          "avgPx": 296.1742,
+          "impactBps": 2.2,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "sell",
+          "usd": 5000,
+          "avgPx": 296.0439,
+          "impactBps": 2.2,
+          "ticksCrossed": 0,
+          "exhausted": false
+        }
+      ],
+      "hl": {
+        "mid": 296.105,
+        "bid": 296.08,
+        "ask": 296.13,
+        "bookSpreadBps": 1.69,
+        "mark": 296.07,
+        "oracle": 295.89,
+        "funding": 0.0000181715,
+        "fundingAnnPct": 15.92,
+        "dayNtlVlm": 135153612,
+        "openInterest": 795033.6539999993,
+        "szDecimals": 3
+      },
+      "sigmaAnn": 0.4845618786830672,
+      "nav": {
+        "price": 295.33900685,
+        "source": "chainlink",
+        "ageSec": 7737,
+        "fresh": true,
+        "reason": "off-hours (feed live 24/5), within 50bps of HIP-3 fair",
+        "apiPrice": 295.33900685,
+        "apiUpdatedAt": "2026-12-01T06:03:54Z",
+        "feed": "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2"
+      },
+      "fair": {
+        "price": 296.2167,
+        "source": "HL_MID",
+        "hlPerShare": 296.105,
+        "hlFair": 296.2167,
+        "navVsHlBps": -29.63,
+        "dexVsFairBps": -3.63,
+        "flags": []
+      },
+      "quote": {
+        "status": "QUOTE",
+        "reservation": 296.2166667257892,
+        "halfWidthBps": 51.77226808669781,
+        "sigmaAnn": 0.4845618786830672,
+        "lowerTick": -10920,
+        "upperTick": -10800,
+        "lowerPx": 294.45205532621605,
+        "upperPx": 298.0065868032377,
+        "stockShareAtMid": 0.5323031706049781,
+        "dexVsFairBps": -3.6341129083610038,
+        "gapSignal": "DEX_CHEAP"
+      },
+      "hedgeExample": {
+        "targetPerpShares": -1.7983373665185383,
+        "currentPerpShares": 0,
+        "tradeShares": -1.798,
+        "tradeNotionalUsd": 532.33386,
+        "estFeeUsd": 0.47910047399999994,
+        "fundingHourlyUsd": 0.00967330473699,
+        "action": "SELL"
+      },
+      "swaps": []
+    },
+    {
+      "symbol": "SPCXc",
+      "token": "0xb2000000000000000000007b9fcbd005511aCBd5",
+      "pool": "0x880dB7Dda4407D99508574E680d067D1164B3cFE",
+      "hlCoin": "xyz:SPCX",
+      "multiplier": 1,
+      "paused": false,
+      "poolMeta": {
+        "feePips": 211,
+        "unstakedFeePips": 50000,
+        "tickSpacing": 10,
+        "stockIsToken1": true,
+        "dec0": 6,
+        "dec1": 8,
+        "token0": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "token1": "0xb2000000000000000000007b9fcbd005511aCBd5",
+        "factory": "0x9CB220581b91b0C83223012FE69688b92aD07a76"
+      },
+      "pool_state": {
+        "sqrtPriceX96": "67403925743173445366449569059",
+        "tick": -3233,
+        "liquidity": "50821697223465",
+        "liquidityHuman": 5082169.72,
+        "initializedTicksRead": 217
+      },
+      "dexMid": 138.1621,
+      "exec": [
+        {
+          "side": "buy",
+          "usd": 1000,
+          "avgPx": 138.1935,
+          "impactBps": 2.28,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "sell",
+          "usd": 1000,
+          "avgPx": 138.1306,
+          "impactBps": 2.28,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "buy",
+          "usd": 5000,
+          "avgPx": 138.2028,
+          "impactBps": 2.95,
+          "ticksCrossed": 0,
+          "exhausted": false
+        },
+        {
+          "side": "sell",
+          "usd": 5000,
+          "avgPx": 138.1213,
+          "impactBps": 2.95,
+          "ticksCrossed": 0,
+          "exhausted": false
+        }
+      ],
+      "hl": {
+        "mid": 138.155,
+        "bid": 138.15,
+        "ask": 138.16,
+        "bookSpreadBps": 0.72,
+        "mark": 138.12,
+        "oracle": 138.12,
+        "funding": 0.00000625,
+        "fundingAnnPct": 5.48,
+        "dayNtlVlm": 80407157,
+        "openInterest": 932249.4600000004,
+        "szDecimals": 2
+      },
+      "sigmaAnn": 0.7664112478448669,
+      "nav": {
+        "price": 138.24205766,
+        "source": "chainlink",
+        "ageSec": 16771,
+        "fresh": true,
+        "reason": "off-hours (feed live 24/5), within 50bps of HIP-3 fair",
+        "apiPrice": 138.24205766,
+        "apiUpdatedAt": "2026-12-01T03:33:20Z",
+        "feed": "0x6A634B235903C4ad6376892180d6fF8612e3Fa68"
+      },
+      "fair": {
+        "price": 138.155,
+        "source": "HL_MID",
+        "hlPerShare": 138.155,
+        "hlFair": 138.155,
+        "navVsHlBps": 6.3,
+        "dexVsFairBps": 0.51,
+        "flags": []
+      },
+      "quote": {
+        "status": "QUOTE",
+        "reservation": 138.155,
+        "halfWidthBps": 81.88603011017591,
+        "sigmaAnn": 0.7664112478448669,
+        "lowerTick": -3320,
+        "upperTick": -3140,
+        "lowerPx": 136.88682465798138,
+        "upperPx": 139.3729713949489,
+        "stockShareAtMid": 0.4848515975548521,
+        "dexVsFairBps": 0.5106652467052182,
+        "gapSignal": null
+      },
+      "hedgeExample": {
+        "targetPerpShares": -3.509296363744421,
+        "currentPerpShares": 0,
+        "tradeShares": -3.51,
+        "tradeNotionalUsd": 484.8012,
+        "estFeeUsd": 0.43632108,
+        "fundingHourlyUsd": 0.0030300075,
+        "action": "SELL"
+      },
+      "swaps": []
+    }
+  ]
+}

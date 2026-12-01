@@ -1,0 +1,12 @@
+node_modules
+.env
+.env.*
+data/chunks
+data/sim
+data/latest.json
+data/recorder*
+.git
+data/history
+data/stats
+config/*.local.json
+*.local.json

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NAVigator · Pool vs fair history</title>
+<link rel="stylesheet" href="/app.css" />
+<style> svg.ch { width:100%; height:auto; display:block; touch-action:none } .lg span { margin-right:12px; white-space:nowrap } .ctl { display:flex; gap:8px; flex-wrap:wrap } .ctl button { padding:6px 12px } .ctl button.ghost.on { border-color:var(--acc); color:#fff } #tip { min-height:18px } </style>
+</head>
+<body>
+<header>
+  <div><h1>NAVigator · Pool vs fair</h1><div class="sub">Aerodrome pool price vs the 24/7 Hyperliquid HIP-3 fair value and the Chainlink NAV, recorded continuously</div></div>
+  <nav class="tabs"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a class="on" href="/history">Pool vs fair</a><a href="/stats">Onchain stats</a></nav>
+</header>
+<div class="banner" id="status">loading…</div>
+<main>
+  <div class="card full">
+    <div class="ctl" id="syms"></div>
+    <div class="ctl" id="hrs" style="margin-top:8px"></div>
+    <div id="chart" style="margin-top:10px"></div>
+    <div class="sub" id="tip"></div>
+    <div class="sub lg"><span style="color:#2f6bff">━ pool (Aerodrome)</span><span style="color:#3ecf8e">━ fair (HIP-3 × multiplier)</span><span style="color:#c084fc">┄ NAV (Chainlink)</span><span style="color:#f5a524">▮ premium vs fair, bps (lower panel)</span><span style="color:#55607a">▒ US market hours</span></div>
+  </div>
+  <div class="card full" id="summary"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (x, d=2) => x == null || Number.isNaN(x) ? "–" : Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+let sym = new URLSearchParams(location.search).get("symbol") || "NVDAc", hours = 24, data = null;
+const SY = ["NVDAc","GOOGLc","SPCXc"], HR = [[6,"6h"],[24,"24h"],[72,"3d"],[168,"7d"],[336,"14d"]];
+function ctl() {
+  $("syms").innerHTML = SY.map(s=>`<button class="ghost ${s===sym?"on":""}" data-s="${s}">${s}</button>`).join("");
+  $("hrs").innerHTML = HR.map(([h,l])=>`<button class="ghost ${h===hours?"on":""}" data-h="${h}">${l}</button>`).join("");
+  document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{ sym=b.dataset.s; ctl(); load(); });
+  document.querySelectorAll("[data-h]").forEach(b=>b.onclick=()=>{ hours=+b.dataset.h; ctl(); load(); });
+}
+function draw() {
+  const R = data.rows; if (R.length < 2) { $("chart").innerHTML = `<div class=sub>Not enough history yet for ${sym} in this window.</div>`; return; }
+  const W = 1000, H1 = 300, H2 = 110, P = 46, G = 18, H = H1 + G + H2 + 24;
+  const t0 = R[0].t, t1 = R.at(-1).t, X = t => P + (t - t0) / Math.max(1, t1 - t0) * (W - P - 10);
+  const ys = R.flatMap(r => [r.dex, r.fair, r.nav].filter(v => v)); let y0 = Math.min(...ys), y1 = Math.max(...ys); const pad = (y1 - y0) * 0.06 || 1; y0 -= pad; y1 += pad;
+  const Y = v => 8 + (1 - (v - y0) / (y1 - y0)) * (H1 - 16);
+  const ps = R.map(r => r.prem).filter(v => v != null); const pm = Math.max(10, ...ps.map(Math.abs)); const Yp = v => H1 + G + H2 / 2 - v / pm * (H2 / 2 - 4);
+  const path = (k, f = Y) => { let d = "", pen = false, prev = null; for (const r of R) { const v = r[k]; if (v == null || (prev && r.t - prev > 15 * 60_000)) { pen = false; } if (v != null) { d += (pen ? "L" : "M") + X(r.t).toFixed(1) + "," + f(v).toFixed(1); pen = true; } prev = r.t; } return d; };
+  let bands = "", st = null; R.forEach((r, i) => { const open = r.ses === "regular"; if (open && st == null) st = r.t; if ((!open || i === R.length - 1) && st != null) { bands += `<rect x="${X(st)}" y="0" width="${Math.max(1, X(r.t) - X(st))}" height="${H1 + G + H2}" fill="#55607a" opacity=".16"/>`; st = null; } });
+  const yt = [0, .25, .5, .75, 1].map(f => y0 + f * (y1 - y0)).map(v => `<text x="${P - 6}" y="${Y(v) + 4}" fill="#8b95a8" font-size="11" text-anchor="end">$${fmt(v, 2)}</text><line x1="${P}" x2="${W - 10}" y1="${Y(v)}" y2="${Y(v)}" stroke="#222a3a"/>`).join("");
+  const nt = 6, xt = Array.from({ length: nt }, (_, i) => t0 + i * (t1 - t0) / (nt - 1)).map((t, i) => `<text x="${X(t)}" y="${H - 6}" fill="#8b95a8" font-size="11" text-anchor="${i === 0 ? "start" : i === nt - 1 ? "end" : "middle"}">${new Date(t).toLocaleString([], hours > 30 ? { month: "short", day: "numeric", hour: "2-digit" } : { hour: "2-digit", minute: "2-digit" })}</text>`).join("");
+  const bars = R.filter(r => r.prem != null).map(r => `<line x1="${X(r.t)}" x2="${X(r.t)}" y1="${Yp(0)}" y2="${Yp(r.prem)}" stroke="${r.prem < 0 ? "#3ecf8e" : "#f5a524"}" stroke-width="1.4" opacity=".8"/>`).join("");
+  $("chart").innerHTML = `<svg class="ch" viewBox="0 0 ${W} ${H}" id="svg">${bands}${yt}
+    <path d="${path("nav")}" fill="none" stroke="#c084fc" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <path d="${path("fair")}" fill="none" stroke="#3ecf8e" stroke-width="1.8"/><path d="${path("dex")}" fill="none" stroke="#2f6bff" stroke-width="1.8"/>
+    <line x1="${P}" x2="${W - 10}" y1="${Yp(0)}" y2="${Yp(0)}" stroke="#3a4560"/>${bars}
+    <text x="${P - 6}" y="${Yp(pm) + 10}" fill="#8b95a8" font-size="11" text-anchor="end">+${fmt(pm, 0)}</text><text x="${P - 6}" y="${Yp(-pm)}" fill="#8b95a8" font-size="11" text-anchor="end">-${fmt(pm, 0)}</text><text x="${P - 6}" y="${Yp(0) + 4}" fill="#8b95a8" font-size="11" text-anchor="end">0</text>
+    ${xt}<line id="cur" x1="0" x2="0" y1="0" y2="${H1 + G + H2}" stroke="#e6e9ef" opacity="0"/></svg>`;
+  const svg = $("svg"); const mv = (e) => { const b = svg.getBoundingClientRect(), cx = ((e.touches ? e.touches[0].clientX : e.clientX) - b.left) / b.width * W; let best = R[0]; for (const r of R) if (Math.abs(X(r.t) - cx) < Math.abs(X(best.t) - cx)) best = r; const c = $("cur"); c.setAttribute("x1", X(best.t)); c.setAttribute("x2", X(best.t)); c.setAttribute("opacity", ".4"); $("tip").innerHTML = `${new Date(best.t).toLocaleString()} · pool <b>$${fmt(best.dex, 3)}</b> · fair $${fmt(best.fair, 3)} · NAV $${fmt(best.nav, 3)} · premium <b class="${best.prem < 0 ? "ok" : "warn"}">${fmt(best.prem, 1)} bps</b> · ${best.ses || ""}`; };
+  svg.addEventListener("mousemove", mv); svg.addEventListener("touchmove", mv, { passive: true });
+  const abs = ps.map(Math.abs).sort((a, b) => a - b), q = p => abs[Math.min(abs.length - 1, Math.floor(p * abs.length))];
+  const below = ps.filter(v => v <= -10).length / ps.length * 100, above = ps.filter(v => v >= 10).length / ps.length * 100;
+  $("summary").innerHTML = `<h2>${sym} · last ${hours}h</h2><table><tr><td>Samples</td><td>${R.length} (${new Date(t0).toLocaleString()} → ${new Date(t1).toLocaleString()})</td></tr><tr><td>|Pool − fair|, median / p95</td><td>${fmt(q(.5), 1)} / ${fmt(q(.95), 1)} bps</td></tr><tr><td>Time ≥10 bps below fair (cheap to buy)</td><td class=ok>${fmt(below, 1)}%</td></tr><tr><td>Time ≥10 bps above fair (rich to sell)</td><td class=warn>${fmt(above, 1)}%</td></tr></table><div class="sub" style="margin-top:8px">Data: NAVigator's recorder, one point per minute, kept across restarts. <a href="/swap">Trade at fair on Fair Swap →</a></div>`;
+}
+async function load() { data = await fetch(`/api/history?symbol=${sym}&hours=${hours}`).then(r => r.json()); $("status").textContent = `${data.points} points · newest ${data.last ? new Date(data.last).toLocaleTimeString() : "–"}`; draw(); }
+ctl(); load(); setInterval(load, 60000);
+</script>
+</body>
+</html>

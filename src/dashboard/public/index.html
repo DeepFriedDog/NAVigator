@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>@media (max-width:640px){header{flex-wrap:wrap;gap:8px;padding:12px} main{padding:10px;grid-template-columns:1fr}}</style>
+<title>NAVigator · Fair-value LP agent for tokenized stocks on Base</title>
+<style>
+  :root { --bg:#0b0e14; --card:#121722; --line:#222a3a; --txt:#e6e9ef; --mut:#8b95a8; --ok:#3ecf8e; --warn:#f5a524; --bad:#ef4444; --acc:#2f6bff; }
+  * { box-sizing:border-box } body { margin:0; font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt) }
+  header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:1px solid var(--line) }
+  h1 { font-size:18px; margin:0 } .sub { color:var(--mut); font-size:12px }
+  main { padding:20px 24px; display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)) }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px }
+  .card h2 { margin:0 0 4px; font-size:16px; display:flex; justify-content:space-between; align-items:center }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums } td { padding:4px 0; border-bottom:1px dashed var(--line) } td:last-child { text-align:right }
+  .pill { font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--mut) }
+  .ok { color:var(--ok) } .warn { color:var(--warn) } .bad { color:var(--bad) }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:8px 14px; cursor:pointer; font-weight:600 }
+  .banner { margin:12px 24px 0; padding:10px 14px; border:1px solid var(--line); border-radius:10px; color:var(--mut); font-size:12px }
+  svg { width:100%; height:70px; display:block; margin-top:8px }
+  .full { grid-column:1/-1 } code { color:#9db4ff }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>NAVigator</h1><div class="sub">Fair-value liquidity agent for Coinbase tokenized stocks on Aerodrome · hedged on Hyperliquid HIP-3 · Base</div></div>
+  <nav style="display:flex;gap:6px;flex-wrap:wrap"><a class="pill" style="color:#e6e9ef;border-color:#2f6bff" href="/">Dashboard</a><a class="pill" href="/swap">Fair Swap</a><a class="pill" href="/history">Pool vs fair</a><a class="pill" href="/stats">Onchain stats</a></nav>
+</header>
+<div class="banner" id="status">loading…</div>
+<main id="grid"></main>
+<script>
+const fmt = (x, d=2) => x === null || x === undefined || Number.isNaN(x) ? "–" : Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const usd = (x, d=2) => x === null || x === undefined || Number.isNaN(x) ? "–" : (x < 0 ? "-$" : "$") + fmt(Math.abs(x), d);
+const cls = (b) => b === null || b === undefined ? "" : Math.abs(b) < 10 ? "ok" : Math.abs(b) < 40 ? "warn" : "bad";
+function spark(h) {
+  if (!h || h.length < 2) return "";
+  const xs = h.map(p=>p.t), ys = h.flatMap(p=>[p.dex,p.fair].filter(v=>v));
+  const x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys), W=400, H=70;
+  const X=t=>((t-x0)/Math.max(1,x1-x0))*W, Y=v=>H-4-((v-y0)/Math.max(1e-9,y1-y0))*(H-8);
+  const line=(k,c)=>`<polyline fill="none" stroke="${c}" stroke-width="1.5" points="${h.filter(p=>p[k]).map(p=>X(p.t)+","+Y(p[k])).join(" ")}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${line("fair","#3ecf8e")}${line("dex","#2f6bff")}</svg><div class="sub"><span style="color:#2f6bff">■</span> DEX mid <span style="color:#3ecf8e">■</span> fair value</div>`;
+}
+function card(n, hist, sim, pl) {
+  const e = (side,usd) => n.exec.find(x=>x.side===side && x.usd===usd);
+  const q = n.quote, f = n.fair, hl = n.hl || {};
+  const s = sim && sim.results ? sim.results.find(r=>r.symbol===n.symbol) : null;
+  return `<div class="card"><h2>${n.symbol} <span class="pill">pool fee ${fmt(n.poolMeta.feePips/100,2)} bps</span></h2>
+  <div class="sub">${n.hlCoin} · multiplier ${fmt(n.multiplier,4)} · <a style="color:var(--mut)" href="https://basescan.org/address/${n.pool}" target=_blank>pool</a></div>
+  <table>
+   <tr><td>DEX mid (Aerodrome)</td><td>$${fmt(n.dexMid)}</td></tr>
+   <tr><td>Executable buy / sell $1k</td><td>$${fmt(e("buy",1000)?.avgPx)} / $${fmt(e("sell",1000)?.avgPx)}</td></tr>
+   <tr><td>Executable buy / sell $5k</td><td>$${fmt(e("buy",5000)?.avgPx)} / $${fmt(e("sell",5000)?.avgPx)}</td></tr>
+   <tr><td>Fair value <span class="pill">${f.source}</span></td><td><b>$${fmt(f.price)}</b></td></tr>
+   <tr><td>DEX vs fair</td><td class="${cls(f.dexVsFairBps)}">${fmt(f.dexVsFairBps,1)} bps</td></tr>
+   <tr><td>NAV (${n.nav.source})</td><td>$${fmt(n.nav.price)} <span class="${n.nav.fresh?"ok":"warn"}">${n.nav.fresh?"fresh":"stale"}</span></td></tr>
+   <tr><td class="sub" colspan=2>${n.nav.reason}${n.nav.ageSec!=null?` · age ${Math.round(n.nav.ageSec/60)} min`:""}</td></tr>
+   <tr><td>HIP-3 mid / oracle (per share)</td><td>$${fmt(hl.mid)} / $${fmt(hl.oracle)}</td></tr>
+   <tr><td>HIP-3 funding</td><td>${fmt(hl.fundingAnnPct,1)}%/yr</td></tr>
+   <tr><td>Proposed LP range</td><td>${q.status==="QUOTE"?`$${fmt(q.lowerPx)} – $${fmt(q.upperPx)} (±${fmt(q.halfWidthBps,0)} bps)`:`<span class=warn>PAUSE: ${q.reason}</span>`}</td></tr>
+   <tr><td>Hedge for $${fmt(2000,0)} position</td><td>${n.hedgeExample?`${n.hedgeExample.action} ${fmt(Math.abs(n.hedgeExample.tradeShares),3)} sh`:"–"}</td></tr>
+   <tr><td>Agent plan <span class="pill">dry run</span></td><td>${pl&&pl.status==="DRY_RUN"?`mint ${fmt(pl.deposit.usdc,0)} USDC + ${fmt(pl.deposit.stock,3)} ${n.symbol}`:"–"}</td></tr>
+   <tr><td class="sub" colspan=2>${pl&&pl.status==="DRY_RUN"?`ticks [${pl.range.lowerTick}, ${pl.range.upperTick}] · ${pl.calldataBytes}-byte calldata incl. Builder Code suffix · unsigned, never sent`:""}</td></tr>
+   ${f.flags.length?`<tr><td>Flags</td><td class="warn">${f.flags.join(", ")}</td></tr>`:""}
+  </table>${spark(hist)}</div>`;
+}
+function sessionOf(s) { return s.session || (s.marketOpen ? "regular" : "extended"); }
+function sessionBadge(s) {
+  const k = sessionOf(s);
+  if (k === "regular") return "US market <span class=ok>open</span> · fair = HIP-3 oracle";
+  if (k === "extended") return "US market <span class=warn>closed</span> · NAV feed live 24/5 (trusted within 0.5% of HIP-3) · fair = HIP-3 mid";
+  return `US market <span class=warn>closed (${k})</span> · NAV holds last print · fair = HIP-3 mid`;
+}
+function paper(sim) {
+  if (!sim || !sim.results) return "";
+  const row = (r) => `<tr><td>${r.symbol}</td><td>${(r.swapsSeen||0).toLocaleString()}</td><td>$${fmt((r.volumeUsd||0)/1e6,2)}M</td><td>${fmt(r.medianImpliedFeeBps,2)}</td><td>${usd(r.fees)}</td><td>${usd(r.lpMtm)}</td><td>${usd(r.hedgePnl)}</td><td>${usd(-((r.hedgeFees||0)+(r.gas||0)+(r.rebalSwap||0)))}</td><td><b>${usd(r.total)}</b></td><td>${usd(r.stressTotal)}</td></tr>`;
+  const head = `<tr class="sub"><td>Pool</td><td>Swaps</td><td>Volume</td><td>Fee bps</td><td>Fees</td><td>LP Δ</td><td>Hedge</td><td>Costs</td><td>Net</td><td>2× costs</td></tr>`;
+  const v = sim.variant ? `<div class="sub" style="margin-top:10px">${sim.variant.label}</div><table>${head}${sim.variant.results.map(row).join("")}</table>` : "";
+  return `<div class="card full"><h2>Paper track <span class="pill">${sim.status}</span></h2><div class="sub">$2,000 simulated unstaked LP position per pool, fees from every observed swap at the fee each swap actually paid, hedged on HIP-3. Window: ${sim.window?.from ?? "all"} → ${sim.window?.to ?? ""}. ${sim.window?.note ?? ""}</div><table>${head}${sim.results.map(row).join("")}</table>${v}</div>
+  <div class="card full"><h2>Tonight's recording: GOOGLc</h2><img src="/tonight-googlc.png" alt="GOOGLc pool vs fair vs NAV" style="width:100%;border-radius:8px"/></div>`;
+}
+async function load() {
+  try {
+    const [l, sim, plan] = await Promise.all([fetch("/api/latest").then(r=>r.json()), fetch("/api/sim").then(r=>r.json()).catch(()=>null), fetch("/api/plan").then(r=>r.json()).catch(()=>null)]);
+    const s = l.snapshot;
+    if (!s) { document.getElementById("status").textContent = "waiting for first snapshot… " + (l.liveErr||""); return; }
+    document.getElementById("status").innerHTML = `Data: <b>${l.source}</b> · ${new Date(s.ts).toLocaleString()} · Base block ${s.block} · ${sessionBadge(s)} · The agent is read-only (paper). Users can swap from their own wallet on <a href=/swap style=color:#9db4ff>Fair Swap</a>. Not available to US persons. ${sim?`Paper sim: ${sim.status}`:""}${l.strategy==="example"?" · LP ranges/hedges shown use public placeholder parameters (real strategy config is private)":""}`;
+    const plans = (plan && plan.plans) || [];
+    const ah = !s.marketOpen ? `<div class="card full" style="border-color:#5a4410"><h2>After-hours mode <span class="pill">${sessionOf(s)==="extended"?"US off-hours":"US "+sessionOf(s)}</span></h2><div class="sub">${sessionOf(s)==="extended"?"On weeknights the Chainlink/Coinbase NAV feed stays live (24/5, prints on ~0.5% moves), so NAVigator trusts it only while it sits within 0.5% of the 24/7 Hyperliquid HIP-3 fair value.":"On weekends and US holidays the Chainlink/Coinbase NAV holds its last print, so NAVigator marks it stale and prices purely from the 24/7 Hyperliquid HIP-3 perp."} Fair value = HIP-3 mid × token multiplier. ${s.names.map(n=>`${n.symbol}: pool vs frozen NAV <b class="${cls(n.nav.price?(n.dexMid-n.nav.price)/n.nav.price*1e4:null)}">${fmt(n.nav.price?(n.dexMid-n.nav.price)/n.nav.price*1e4:null,1)} bps</b>, vs fair <b>${fmt(n.fair.dexVsFairBps,1)} bps</b>`).join(" · ")}</div></div>` : "";
+    document.getElementById("grid").innerHTML = ah + s.names.map(n=>card(n, l.history[n.symbol], sim, plans.find(p=>p.symbol===n.symbol))).join("") + paper(sim);
+  } catch (e) { document.getElementById("status").textContent = "error: " + e; }
+}
+load(); setInterval(load, 15000);
+</script>
+</body>
+</html>

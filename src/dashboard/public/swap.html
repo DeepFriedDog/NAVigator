@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>NAVigator Fair Swap · tokenized stocks at fair value on Base</title>
+<link rel="stylesheet" href="/app.css" />
+<style>
+  .mk { cursor:pointer; transition:border-color .15s } .mk.sel { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc) inset }
+  .big { font-size:22px; font-weight:700 } .row { display:flex; gap:8px; align-items:center } .row > * { flex:1 }
+  .seg { display:flex; border:1px solid var(--line); border-radius:10px; overflow:hidden } .seg button { flex:1; border-radius:0; background:transparent; color:var(--mut) } .seg button.on { background:var(--acc); color:#fff }
+  .disc { font-size:12px; color:var(--mut); border:1px solid var(--line); border-radius:10px; padding:10px; margin:10px 0 } label.chk { display:flex; gap:10px; align-items:flex-start; font-size:13px; margin:8px 0 } label.chk input { width:22px; height:22px; flex:0 0 22px; margin-top:1px }
+  .wallets button { display:flex; gap:8px; align-items:center; width:100%; margin:6px 0; background:#0e131d; border:1px solid var(--line); color:var(--txt) } .wallets img { width:22px; height:22px; border-radius:5px }
+  #log div { margin:4px 0 } .kv td:first-child { color:var(--mut) }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>NAVigator · Fair Swap</h1><div class="sub">Swap Coinbase tokenized stocks on Aerodrome from your own wallet, with the 24/7 Hyperliquid HIP-3 fair value next to every quote</div></div>
+  <nav class="tabs"><a href="/">Dashboard</a><a class="on" href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/stats">Onchain stats</a></nav>
+</header>
+<div class="banner" id="status">loading…</div>
+<div class="banner warn" id="disabled" style="display:none"><b>Swaps disabled.</b> The Base Builder Code for this app isn't configured yet, and NAVigator won't send swaps without ERC-8021 attribution. Live quotes still work.</div>
+<main>
+  <div class="full" id="markets" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))"></div>
+  <div class="card">
+    <h2>Swap <span class="pill" id="route">Aerodrome Slipstream</span></h2>
+    <div class="seg" style="margin:8px 0"><button id="buy" class="on">Buy</button><button id="sell">Sell</button></div>
+    <div class="sub" id="inLabel">You pay (USDC)</div>
+    <div class="row"><input id="amount" inputmode="decimal" placeholder="100" value="100" /><button class="ghost" id="max" style="flex:0 0 auto">Max</button></div>
+    <div class="sub" id="bal" style="margin-top:4px">&nbsp;</div>
+    <div class="row" style="margin-top:10px"><div class="sub" style="flex:0 0 auto">Max slippage</div>
+      <select id="slip"><option value="30">0.30%</option><option value="50" selected>0.50%</option><option value="100">1.00%</option><option value="200">2.00%</option></select></div>
+    <table class="kv" style="margin-top:12px" id="qt"></table>
+    <div class="disc"><b>Read before you swap.</b> These tokens track the price of the underlying stock; they are not shares and carry no shareholder rights. Prices can move fast, especially outside US market hours. Not investment advice. NAVigator takes no fee and never holds your funds: you sign every transaction in your own wallet, and output goes straight to your address. Not available to US persons.</div>
+    <label class="chk"><input type="checkbox" id="nonus" /><span>I confirm I'm not a US person, I'm not in the United States or its territories, and I accept the above.</span></label>
+    <button id="go" style="width:100%" disabled>Connect wallet</button>
+    <div id="log" class="sub" style="margin-top:10px"></div>
+  </div>
+  <div class="card">
+    <h2>Wallet <span class="pill" id="acct">not connected</span></h2>
+    <div class="wallets" id="wallets"></div>
+    <div class="sub" id="walletHint"></div>
+    <h2 style="margin-top:16px">Alert me <span class="pill">browser only</span></h2>
+    <div class="sub">Notify me while this tab is open when a pool trades at least X bps below fair.</div>
+    <div class="row" style="margin-top:8px"><input id="alertBps" inputmode="numeric" value="30" /><select id="alertSym"><option value="*">any token</option></select><button class="ghost" id="alertBtn" style="flex:0 0 auto">Arm</button></div>
+    <div class="sub" id="alertState" style="margin-top:6px"></div>
+    <h2 style="margin-top:16px">How it works</h2>
+    <div class="sub">Quotes are an exact eth_call simulation of your swap against live pool liquidity (Aerodrome MetaQuoter, every initialized tick it crosses). Fair value is the Hyperliquid HIP-3 perp (oracle in US hours, mid otherwise) × the token's share multiplier. Transactions go to the Aerodrome Slipstream SwapRouter <a id="routerLink" target=_blank>router</a> with <code>exactInputSingle</code>, a minimum-received floor, a 5-minute deadline and an exact-amount approval. Every transaction carries this app's <a href="https://docs.base.org/specifications/builder-codes/" target=_blank>Base Builder Code</a> (ERC-8021 suffix). <a href="/stats">Onchain stats →</a></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (x, d=2) => x == null || Number.isNaN(x) ? "–" : Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const cls = (b) => b == null ? "" : b <= -10 ? "ok" : b < 10 ? "" : b < 40 ? "warn" : "bad";
+const BASE = "0x2105";
+let meta = null, snap = null, sym = "NVDAc", side = "buy", lastQuote = null, provider = null, account = null, qTimer = null;
+const providers = new Map();
+
+function log(msg, cl="") { $("log").insertAdjacentHTML("afterbegin", `<div class="${cl}">${new Date().toLocaleTimeString()} · ${msg}</div>`); }
+function premTxt(b) { return b == null ? "–" : b < 0 ? `${fmt(-b,1)} bps below fair` : `${fmt(b,1)} bps above fair`; }
+
+async function loadMarkets() {
+  const l = await fetch("/api/latest").then(r=>r.json()); snap = l.snapshot; if (!snap) return;
+  $("status").innerHTML = `Live: Base block ${snap.block} · ${new Date(snap.ts).toLocaleTimeString()} · ${snap.sessionLabel || ""} · fair = HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × multiplier`;
+  $("markets").innerHTML = snap.names.map(n => `<div class="card mk ${n.symbol===sym?"sel":""}" data-s="${n.symbol}">
+    <h2>${n.symbol} <span class="pill ${cls(n.fair.dexVsFairBps)}">${premTxt(n.fair.dexVsFairBps)}</span></h2>
+    <table class="kv"><tr><td>Pool price</td><td class="big">$${fmt(n.dexMid)}</td></tr><tr><td>Fair value (${n.fair.source})</td><td>$${fmt(n.fair.price)}</td></tr><tr><td>Pool fee now</td><td>${fmt(n.poolMeta.feePips/100,2)} bps</td></tr></table>${n.paused?'<div class="warn sub">paused by issuer</div>':""}</div>`).join("");
+  document.querySelectorAll(".mk").forEach(el => el.onclick = () => { sym = el.dataset.s; loadMarkets(); requote(); });
+  if ($("alertSym").options.length === 1) snap.names.forEach(n => $("alertSym").insertAdjacentHTML("beforeend", `<option>${n.symbol}</option>`));
+  checkAlert();
+}
+function setSide(s) { side = s; $("buy").classList.toggle("on", s==="buy"); $("sell").classList.toggle("on", s==="sell"); $("inLabel").textContent = s==="buy" ? "You pay (USDC)" : `You sell (${sym})`; $("amount").value = s==="buy" ? "100" : "0.5"; requote(); }
+$("buy").onclick = () => setSide("buy"); $("sell").onclick = () => setSide("sell");
+$("amount").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(requote, 400); }; $("slip").onchange = requote;
+$("max").onclick = () => { if (lastQuote?.wallet) { $("amount").value = String(lastQuote.wallet.balanceInHuman); requote(); } };
+
+async function requote() {
+  $("inLabel").textContent = side==="buy" ? "You pay (USDC)" : `You sell (${sym})`;
+  const amt = $("amount").value.trim(); if (!amt || !(Number(amt) > 0)) { $("qt").innerHTML = ""; return; }
+  const qs = new URLSearchParams({ symbol: sym, side, amount: amt, slippageBps: $("slip").value }); if (account) qs.set("owner", account);
+  const r = await fetch("/api/swap/quote?" + qs).then(r=>r.json()).catch(e=>({ error: String(e) }));
+  if (r.error) { $("qt").innerHTML = `<tr><td colspan=2 class=bad>${r.error}</td></tr>`; lastQuote = null; updateGo(); return; }
+  lastQuote = r; const out = side==="buy" ? sym : "USDC", q = r.quote;
+  $("qt").innerHTML = `<tr><td>You receive (exact simulation)</td><td class="big">${fmt(q.amountOutHuman, side==="buy"?6:2)} ${out}</td></tr>
+   <tr><td>Avg price per token</td><td>$${fmt(q.avgPx,4)}</td></tr>
+   <tr><td>HIP-3 fair value</td><td>$${fmt(r.fair,4)}</td></tr>
+   <tr><td>Your price vs fair</td><td class="${cls(r.costVsFairBps)}"><b>${r.costVsFairBps==null?"–":(r.costVsFairBps<=0?`${fmt(-r.costVsFairBps,1)} bps better than fair`:`${fmt(r.costVsFairBps,1)} bps worse than fair`)}</b></td></tr>
+   <tr><td>Price impact (vs pool mid)</td><td>${fmt(r.priceImpactBps,1)} bps · ${q.ticksCrossed} ticks</td></tr>
+   <tr><td>Minimum received (${(r.slippageBps/100).toFixed(2)}%)</td><td>${fmt(r.amountOutMinHuman, side==="buy"?6:2)} ${out}</td></tr>`;
+  $("bal").textContent = r.wallet ? `Balance: ${fmt(r.wallet.balanceInHuman, side==="buy"?2:6)} ${side==="buy"?"USDC":sym}${r.wallet.needsApproval?" · approval needed (exact amount)":""}` : "";
+  updateGo();
+}
+function updateGo() {
+  const b = $("go");
+  if (!meta?.swap?.enabled) { b.disabled = true; b.textContent = "Swaps disabled (Builder Code not set)"; return; }
+  if (!account) { b.disabled = false; b.textContent = "Connect wallet"; return; }
+  if (!lastQuote) { b.disabled = true; b.textContent = "Enter an amount"; return; }
+  if (lastQuote.wallet && !lastQuote.wallet.enough) { b.disabled = true; b.textContent = "Insufficient balance"; return; }
+  if (!$("nonus").checked) { b.disabled = true; b.textContent = "Confirm the checkbox to swap"; return; }
+  b.disabled = false; b.textContent = `${lastQuote.wallet?.needsApproval ? "Approve + " : ""}${side==="buy"?"Buy":"Sell"} ${sym}`;
+}
+$("nonus").onchange = updateGo;
+
+// ---- wallets: EIP-6963 discovery, injected fallback, mobile deep links ----
+window.addEventListener("eip6963:announceProvider", (e) => { providers.set(e.detail.info.uuid, e.detail); renderWallets(); });
+window.dispatchEvent(new Event("eip6963:requestProvider"));
+function renderWallets() {
+  const list = [...providers.values()];
+  if (!list.length && window.ethereum) list.push({ info: { uuid: "injected", name: window.ethereum.isCoinbaseWallet ? "Coinbase Wallet" : "Browser wallet", icon: "" }, provider: window.ethereum });
+  const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent), here = location.href.replace(/^https?:\/\//, "");
+  $("wallets").innerHTML = list.map(p => `<button data-u="${p.info.uuid}">${p.info.icon?`<img src="${p.info.icon}" alt="">`:""}${p.info.name}</button>`).join("") ||
+    (mobile ? `<button onclick="location.href='https://go.cb-w.com/dapp?cb_url='+encodeURIComponent(location.href)">Open in Coinbase Wallet / Base app</button><button onclick="location.href='https://metamask.app.link/dapp/${here}'">Open in MetaMask</button>` : `<div class="sub">No browser wallet found. Install Coinbase Wallet or another EIP-6963 wallet, or open this page in your wallet app's browser.</div>`);
+  document.querySelectorAll("#wallets button[data-u]").forEach(b => b.onclick = () => connect(list.find(p => p.info.uuid === b.dataset.u)));
+}
+setTimeout(renderWallets, 300);
+async function connect(p) {
+  try {
+    provider = p.provider; [account] = await provider.request({ method: "eth_requestAccounts" });
+    await ensureBase();
+    $("acct").textContent = `${p.info.name} · ${account.slice(0,6)}…${account.slice(-4)}`; $("acct").className = "pill ok";
+    provider.on?.("accountsChanged", (a) => { account = a[0] || null; requote(); });
+    log(`connected ${account}`); requote();
+  } catch (e) { log(`connect failed: ${e.message || e}`, "bad"); }
+}
+async function ensureBase() {
+  const cid = await provider.request({ method: "eth_chainId" }); if (cid === BASE) return;
+  try { await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BASE }] }); }
+  catch (e) { if (e.code === 4902) await provider.request({ method: "wallet_addEthereumChain", params: [{ chainId: BASE, chainName: "Base", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: ["https://mainnet.base.org"], blockExplorerUrls: ["https://basescan.org"] }] }); else throw e; }
+}
+async function waitReceipt(hash) {
+  for (let i = 0; i < 120; i++) { const r = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] }).catch(()=>null); if (r) return r; await new Promise(r=>setTimeout(r, 1500)); }
+  throw new Error("timed out waiting for receipt");
+}
+async function build() {
+  const qs = new URLSearchParams({ symbol: sym, side, amount: $("amount").value.trim(), slippageBps: $("slip").value, owner: account, confirmNonUS: "1" });
+  const r = await fetch("/api/swap/build?" + qs).then(r=>r.json()); if (r.error) throw new Error(r.error);
+  // client-side checks: attribution suffix on every tx, router target, our own address as recipient
+  const sfx = meta.swap && meta.dataSuffix ? meta.dataSuffix.slice(2).toLowerCase() : null;
+  for (const t of r.txs) if (!sfx || !t.data.toLowerCase().endsWith(sfx)) throw new Error("refusing: tx missing Builder Code suffix");
+  const sw = r.txs.find(t => t.kind === "swap");
+  if (sw.to.toLowerCase() !== meta.swap.router.toLowerCase() || !sw.data.toLowerCase().includes(account.slice(2).toLowerCase())) throw new Error("refusing: unexpected router or recipient");
+  return r;
+}
+const link = (h) => `<a href="https://basescan.org/tx/${h}" target=_blank>${h.slice(0,10)}…</a>`;
+async function doSwap() {
+  if (!account) { const l = [...providers.values()]; if (l.length === 1) return connect(l[0]); if (!l.length && window.ethereum) return connect({ info: { name: "Browser wallet" }, provider: window.ethereum }); log("pick a wallet on the right"); return; }
+  $("go").disabled = true;
+  try {
+    await ensureBase();
+    let r = await build();
+    const caps = await provider.request({ method: "wallet_getCapabilities", params: [account, [BASE]] }).catch(() => null);
+    const c = caps && (caps[BASE] || caps["8453"]);
+    if (c?.dataSuffix?.supported) {
+      // ERC-5792 smart wallet: batch approve+swap; the wallet appends the suffix to the userOp callData (dataSuffix capability)
+      log("sending batched calls (wallet_sendCalls + dataSuffix capability)…");
+      const id = await provider.request({ method: "wallet_sendCalls", params: [{ version: "2.0.0", chainId: BASE, from: account, atomicRequired: false, calls: r.txs.map(t => ({ to: t.to, data: t.dataNoSuffix, value: "0x0" })), capabilities: { dataSuffix: { value: r.dataSuffix, optional: false } } }] });
+      const bid = typeof id === "string" ? id : id.id;
+      for (let i = 0; i < 120; i++) { const s = await provider.request({ method: "wallet_getCallsStatus", params: [bid] }).catch(()=>null); if (s && (s.status === 200 || s.status === "CONFIRMED" || s.receipts?.length)) { (s.receipts||[]).forEach(x => log(`confirmed ${link(x.transactionHash)}`, "ok")); break; } await new Promise(r=>setTimeout(r,1500)); }
+    } else {
+      // EOA: data already = calldata + ERC-8021 suffix
+      const ap = r.txs.find(t => t.kind === "approve");
+      if (ap) {
+        log("1/2 approve exact amount in your wallet…");
+        const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: ap.to, data: ap.data, value: "0x0", gas: ap.gas }] });
+        const rc = await waitReceipt(h); if (rc.status !== "0x1") throw new Error("approval failed"); log(`approved ${link(h)}`, "ok");
+        r = await build(); // fresh quote + deadline after approval
+      }
+      const sw = r.txs.find(t => t.kind === "swap");
+      log(`${ap?"2/2 ":""}confirm the swap in your wallet (min received ${fmt(r.amountOutMinHuman, side==="buy"?6:2)})…`);
+      const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: sw.to, data: sw.data, value: "0x0", gas: sw.gas }] });
+      const rc = await waitReceipt(h);
+      if (rc.status !== "0x1") throw new Error(`swap reverted (price moved past your limit?) ${link(h)}`);
+      log(`swap confirmed ${link(h)} · <a href="https://builder-code-checker.vercel.app/" target=_blank>check attribution</a>`, "ok");
+    }
+    requote(); loadMarkets();
+  } catch (e) { log(String(e.message || e), "bad"); }
+  finally { updateGo(); }
+}
+$("go").onclick = doSwap;
+
+// ---- browser-side alert ----
+let armed = JSON.parse(localStorage.getItem("navAlert") || "null"), lastFired = 0;
+function alertUi() { $("alertState").textContent = armed ? `Armed: ${armed.sym === "*" ? "any token" : armed.sym} ≥ ${armed.bps} bps below fair (checks every 15s while this tab is open)` : "Not armed"; $("alertBtn").textContent = armed ? "Disarm" : "Arm"; }
+$("alertBtn").onclick = async () => {
+  if (armed) { armed = null; localStorage.removeItem("navAlert"); return alertUi(); }
+  if ("Notification" in window && Notification.permission === "default") await Notification.requestPermission();
+  armed = { bps: Math.max(1, Number($("alertBps").value) || 30), sym: $("alertSym").value }; localStorage.setItem("navAlert", JSON.stringify(armed)); alertUi(); checkAlert();
+};
+function checkAlert() {
+  if (!armed || !snap || Date.now() - lastFired < 10 * 60_000) return;
+  const hit = snap.names.filter(n => (armed.sym === "*" || n.symbol === armed.sym) && n.fair.dexVsFairBps != null && n.fair.dexVsFairBps <= -armed.bps);
+  if (!hit.length) return; lastFired = Date.now();
+  const msg = hit.map(n => `${n.symbol} pool $${fmt(n.dexMid)} is ${fmt(-n.fair.dexVsFairBps,1)} bps below fair $${fmt(n.fair.price)}`).join("; ");
+  log("ALERT: " + msg, "ok"); if ("Notification" in window && Notification.permission === "granted") new Notification("NAVigator: below fair", { body: msg });
+}
+(async () => {
+  meta = await fetch("/api/meta").then(r=>r.json());
+  $("disabled").style.display = meta.swap?.enabled ? "none" : "block";
+  $("routerLink").href = `https://basescan.org/address/${meta.swap.router}`;
+  alertUi(); await loadMarkets(); requote(); setInterval(loadMarkets, 15000); setInterval(() => { if (lastQuote) requote(); }, 20000);
+})();
+</script>
+</body>
+</html>

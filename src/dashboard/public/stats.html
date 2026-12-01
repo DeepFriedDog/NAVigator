@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NAVigator · Onchain stats (Builder Code attribution)</title>
+<link rel="stylesheet" href="/app.css" />
+<style> .kpi { font-size:28px; font-weight:800 } </style>
+</head>
+<body>
+<header>
+  <div><h1>NAVigator · Onchain stats</h1><div class="sub">Every Fair Swap transaction carries our Base Builder Code (ERC-8021). This page counts them straight from Base chain data.</div></div>
+  <nav class="tabs"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a class="on" href="/stats">Onchain stats</a></nav>
+</header>
+<div class="banner" id="status">loading…</div>
+<main id="grid"></main>
+<script>
+const fmt = (x, d=0) => x == null ? "–" : Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+async function load() {
+  const s = await fetch("/api/stats").then(r=>r.json());
+  const method = `Method: read every <code>Swap</code> log in the NVDAc, GOOGLc and SPCXc Aerodrome pools whose <code>sender</code> is the Slipstream SwapRouter <a href="https://basescan.org/address/${s.router}" target=_blank><code>${s.router.slice(0,10)}…</code></a>, then keep the transactions whose calldata carries our ERC-8021 Builder Code. Wallet = the swap recipient. Volume = USDC leg. Approvals aren't counted. Verify any transaction yourself with the <a href="https://builder-code-checker.vercel.app/" target=_blank>Builder Code checker</a>.`;
+  if (!s.enabled) { document.getElementById("status").innerHTML = `<b>Not counting yet:</b> ${s.reason}.`; document.getElementById("grid").innerHTML = `<div class="card full"><h2>How this page counts</h2><div class="sub">${method}</div><div class="sub" style="margin-top:8px">Pools: ${s.pools.map(p=>`<a href="https://basescan.org/address/${p.pool}" target=_blank>${p.symbol}</a>`).join(" · ")}</div></div>`; return; }
+  document.getElementById("status").innerHTML = `Builder Code <code>${s.code}</code> · suffix <code class=mono>${s.suffix}</code> · scanned blocks ${fmt(s.startBlock)} → ${fmt(s.scannedThrough)} (${fmt(s.routerSwapsScanned)} router swaps checked) · updated ${s.updatedAt ? new Date(s.updatedAt).toLocaleTimeString() : "–"}${s.lastError?` · <span class=warn>last RPC error: ${s.lastError}</span>`:""}`;
+  const rows = s.txs.map(t => `<tr><td>${t.ts?new Date(t.ts*1000).toLocaleString():t.block}</td><td>${t.symbol}</td><td class="${t.side==="buy"?"ok":"warn"}">${t.side}</td><td>$${fmt(t.usd,2)}</td><td class=mono><a href="https://basescan.org/address/${t.wallet}" target=_blank>${t.wallet.slice(0,6)}…${t.wallet.slice(-4)}</a></td><td class=mono><a href="https://basescan.org/tx/${t.tx}" target=_blank>${t.tx.slice(0,10)}…</a></td></tr>`).join("");
+  document.getElementById("grid").innerHTML = `
+   <div class="card"><div class="sub">Attributed swaps</div><div class="kpi">${fmt(s.txCount)}</div></div>
+   <div class="card"><div class="sub">Unique wallets</div><div class="kpi">${fmt(s.uniqueWallets)}</div></div>
+   <div class="card"><div class="sub">Volume (USDC)</div><div class="kpi">$${fmt(s.volumeUsd,2)}</div></div>
+   <div class="card full"><h2>By pool</h2><table><tr class=sub><th>Token</th><th>Swaps</th><th>Wallets</th><th>Volume</th></tr>${s.perPool.map(p=>`<tr><td>${p.symbol}</td><td>${fmt(p.txCount)}</td><td>${fmt(p.wallets)}</td><td>$${fmt(p.volumeUsd,2)}</td></tr>`).join("")}</table></div>
+   <div class="card full"><h2>Transactions <a class="pill" href="https://builder-code-checker.vercel.app/" target=_blank>Builder Code checker ↗</a></h2>${rows?`<div style="overflow-x:auto"><table><tr class=sub><th>Time</th><th>Token</th><th>Side</th><th>USDC</th><th>Wallet</th><th>Tx</th></tr>${rows}</table></div>`:`<div class=sub>No attributed swaps yet. Be the first on <a href="/swap">Fair Swap</a>.</div>`}</div>
+   <div class="card full"><h2>How this page counts</h2><div class="sub">${method}</div></div>`;
+}
+load(); setInterval(load, 30000);
+</script>
+</body>
+</html>

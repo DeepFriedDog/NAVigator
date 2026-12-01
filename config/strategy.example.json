@@ -1,0 +1,31 @@
+{
+  "_note": "Neutral PLACEHOLDER strategy parameters so the code runs out of the box. They are NOT tuned and NOT the values NAVigator uses. Copy to config/strategy.local.json (gitignored) and set your own; or point SM_STRATEGY at another file.",
+  "quoting": {
+    "capitalUsd": 1000,
+    "horizonHours": 1,
+    "widthSigmas": 1,
+    "minHalfWidthBps": 50,
+    "maxHalfWidthBps": 500,
+    "skewBpsAtFullInventory": 0,
+    "recenterBps": 50,
+    "gapSignalExtraBps": 0
+  },
+  "hedge": {
+    "minHedgeUsd": 10,
+    "deltaBandUsd": 100,
+    "hlTakerFeeFrac": 0.0009,
+    "hlMakerFeeFrac": 0.0003
+  },
+  "sim": {
+    "capitalUsd": 1000,
+    "gasUsdPerTx": 0.03,
+    "txPerRebalance": 3,
+    "rebalanceSwapSlippageBps": 5,
+    "unstakedFeeHaircut": 0.05,
+    "minRecenterIntervalSec": 600,
+    "hedge": true,
+    "costStressMultiplier": 2,
+    "bootstrapBlockHours": 1,
+    "bootstrapIters": 1000
+  }
+}

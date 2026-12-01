@@ -1,0 +1,12 @@
+# railway up uploads: keep private strategy + local data out of the image
+config/*.local.json
+*.local.json
+.env
+.env.*
+data/chunks
+data/sim
+data/latest.json
+data/recorder*
+data/history
+data/stats
+node_modules

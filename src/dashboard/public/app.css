@@ -1,0 +1,20 @@
+:root { --bg:#0b0e14; --card:#121722; --line:#222a3a; --txt:#e6e9ef; --mut:#8b95a8; --ok:#3ecf8e; --warn:#f5a524; --bad:#ef4444; --acc:#2f6bff; }
+* { box-sizing:border-box } body { margin:0; font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt) }
+a { color:#9db4ff } header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--line) }
+h1 { font-size:18px; margin:0 } .sub { color:var(--mut); font-size:12px }
+nav.tabs { display:flex; gap:4px; flex-wrap:wrap } nav.tabs a { color:var(--mut); text-decoration:none; padding:6px 12px; border-radius:8px; border:1px solid transparent; font-weight:600 }
+nav.tabs a.on, nav.tabs a:hover { color:var(--txt); border-color:var(--line); background:var(--card) }
+main { padding:16px 20px; display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); max-width:1200px; margin:0 auto }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; min-width:0 }
+.card h2 { margin:0 0 6px; font-size:16px; display:flex; justify-content:space-between; align-items:center; gap:8px }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums } td,th { padding:5px 4px; border-bottom:1px dashed var(--line); text-align:left } td:last-child,th:last-child { text-align:right }
+.pill { font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--mut); white-space:nowrap }
+.ok { color:var(--ok) } .warn { color:var(--warn) } .bad { color:var(--bad) }
+button { background:var(--acc); color:#fff; border:0; border-radius:10px; padding:10px 16px; cursor:pointer; font-weight:700; font-size:14px }
+button:disabled { opacity:.45; cursor:not-allowed } button.ghost { background:transparent; border:1px solid var(--line); color:var(--txt) }
+.banner { margin:12px auto 0; max-width:1160px; padding:10px 14px; border:1px solid var(--line); border-radius:10px; color:var(--mut); font-size:12px }
+.banner.warn { border-color:#5a4410; color:#f5c97a; background:#1a1408 } .banner.ok { border-color:#1f5a40; color:#9be8c4 }
+.full { grid-column:1/-1 } code { color:#9db4ff; word-break:break-all }
+input, select { background:#0e131d; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:16px; width:100% }
+.mono { font-family:ui-monospace,Consolas,monospace; font-size:12px }
+@media (max-width:640px) { header { padding:12px } main { padding:10px; grid-template-columns:1fr } h1 { font-size:16px } }

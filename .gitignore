@@ -1,0 +1,31 @@
+# secrets / keys - never commit
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*keystore*
+*private*key*
+cdp_api_key*.json
+wallet*.json
+secrets/
+
+# deps / build
+node_modules/
+dist/
+*.tsbuildinfo
+
+# recorded data (large, local only)
+data/chunks/
+data/sim/
+data/latest.json
+data/recorder-state.json
+data/recorder.pid
+data/recorder.log
+data/*.tmp
+data/history
+data/stats
+
+# private strategy parameters (the edge) - never commit
+config/*.local.json
+*.local.json

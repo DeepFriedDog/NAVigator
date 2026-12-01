@@ -1,0 +1,107 @@
+# NAVigator: fair-value LP agent for tokenized stocks on Base
+
+Built for **Base "Stocks Maxxing"** (Agentic Stock Finance track). Deadline 2026-12-12 23:59 UTC.
+
+NAVigator provides liquidity to **Coinbase tokenized-stock (B20) pools on Aerodrome Slipstream** (Base). It centers its range on a **fresh fair value** taken from **Hyperliquid HIP-3 equity perps** (trade.xyz `xyz` dex). The Coinbase/Chainlink NAV is used only when it isn't stale. Any stock inventory left over is **hedged with HIP-3 shorts**, so the agent earns pool fees without holding the stock's direction.
+
+> **Not available to US persons.** The app returns HTTP 451 to the US and its territories (PR, GU, VI, AS, MP, UM), using an offline IP-to-country lookup on the first `X-Forwarded-For` address. Live demo: https://navigator-stocks.up.railway.app
+
+## Status: phase 1 (read-only)
+This phase places no orders, holds no keys, moves no funds and sends no transactions. It contains:
+
+| Piece | Path | What it does |
+|---|---|---|
+| Config | `config/config.json` | names/pools, RPCs, staleness, quoting, hedge, sim, geo |
+| Coinbase data | `src/data/coinbase.ts` | `GET /v1/tokenized-stocks` (paged), multiplier, `nav_price`; `/nav-feeds` Chainlink proxies |
+| Aerodrome data | `src/data/aerodrome.ts` | Slipstream `slot0`, `liquidity`, dynamic `fee`, `tickSpacing`, tick bitmap + `liquidityNet`, Chainlink `latestRoundData`, `Swap` logs (Multicall3, block-consistent) |
+| Hyperliquid data | `src/data/hyperliquid.ts` | HIP-3 `xyz` marks/oracle/mid/funding, L2 top, 1h-candle vol (adapted from `scalp_short`) |
+| CL math | `src/engine/clmath.ts` | tick/price conversion, position amounts, **executable price** by walking initialized ticks |
+| Fair value | `src/engine/fairvalue.ts` | HL per-share price x multiplier; NAV freshness/deviation rules; unit-mismatch guard |
+| Quoting | `src/engine/quoting.ts` | vol-scaled range, inventory-skewed reservation price, tick snapping, DEX-vs-fair gap signal |
+| Hedge | `src/engine/hedge.ts` | HIP-3 short sizing (tokens x multiplier shares), delta band, fee + funding estimate |
+| Recorder | `src/recorder/recorder.ts` | 15 s snapshots -> `data/chunks/YYYY-MM-DD/HH.jsonl`; resumable from `data/recorder-state.json` |
+| Paper sim | `src/sim/paper-sim.ts` | replays chunks: fees from observed swaps x liquidity share, LP MTM/IL, hedge PnL, funding, gas, rebalance costs, 2x cost stress |
+| Dashboard | `src/dashboard/` | read-only web UI + JSON API, US geo-block (offline IP lookup), wallet-connect stub (no signing) |
+| Dry-run LP manager | `src/exec/lp-plan.ts`, `npm run plan` | builds the exact Slipstream `NonfungiblePositionManager.mint()` calldata (NFPM `0x4857…C60b`, factory verified onchain) with the Builder Code suffix; unsigned, never sent, placeholder recipient |
+| Builder Codes | `src/attribution/builderCode.ts` | ERC-8021 `dataSuffix` via `ox/erc8021` (wired into phase-2 tx client) |
+
+### Units and conventions to watch
+- **1 token = `multiplier` underlying shares.** HIP-3 perps quote one share, so `fair = perShare x multiplier`. For example, SNDKc has multiplier 8, so its token trades around 8x the `xyz:SNDK` perp. NVDAc and GOOGLc are about 1.0004–1.0005 because of reinvested dividends.
+- Pools here are **USDC = token0 (6 dp), stock = token1 (8 dp)**. The code derives this from the pool and doesn't assume it.
+- **Aerodrome fees are dynamic.** The recorder re-reads `fee()` in every snapshot (from 2026-11-30 ~23:45 Bucharest); the sim also infers the fee each swap actually paid from its price move. **Unstaked LPs** lose `getUnstakedFee(pool)` (5% on NVDAc) of their fees.
+- **Base blocks are about 0.2 s.** Block windows are sized from `recorder.blockTimeSec`.
+- **The Chainlink NAV is total-return and runs 24/5.** It prints on a ~0.5% move or a 24h heartbeat, including weeknights (observed overnight 2026-11-30 → 12-01), and holds its last print over weekends (Fri 20:00 → Sun 20:00 ET), US holidays and corporate-action pauses. Freshness (`src/engine/fairvalue.ts`, sessions in `src/data/market-hours.ts`): in regular hours NAV is fresh if under 60 min old or within 50 bps of the HIP-3 fair; on weeknights it is fresh while within 50 bps of the HIP-3 fair; on weekends/holidays it is always stale.
+- **Off-hours fair value = HIP-3 mid**, which is the only 24/7 price discovery. During market hours it is the HIP-3 oracle, i.e. the external stock price.
+- **Unstaked Slipstream LPs** earn swap fees minus an unstaked-fee haircut (default 10% in the sim; verify per pool). Staked LPs earn AERO instead of fees.
+
+## Run (Windows / PowerShell, Node 22)
+```powershell
+cd "D:\Coding\Stocks Maxxing"
+npm install
+npm run snapshot          # one live reading in the console
+npm run recorder:start    # hidden, detached recorder (no console window); log: data\recorder.log
+npm run recorder:status   # pid + counters + last log lines
+npm run recorder:stop     # stop it
+npm run sim               # paper sim over everything recorded so far, with a US-market-hours vs off-hours split (writes data\sim\latest-sim.json)
+npm run dashboard         # http://localhost:8787  (add ?geo=US to see the geo-block)
+npm run builder-code      # shows the ERC-8021 suffix for BUILDER_CODE in .env (placeholder if unset)
+```
+**Autostart:** `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1` registers the per-user scheduled task `NAVigator-Recorder`. At logon (after a 1 min delay) it runs `scripts\recorder-autostart.vbs` through wscript, so no window appears, and the launcher does nothing if the recorder is already running.
+
+The recorder is single-instance (`data\recorder.pid`). After a restart it resumes from the next unscanned block, up to `maxLogBlockRange` blocks back. Any older gap is logged and written into the snapshot as `gapBlocks`.
+
+## Public demo (Railway)
+`Dockerfile` + `railway.json` build a **read-only** demo that listens on `$PORT` and needs **no secrets and no wallet**.
+- Data priority: (1) a local recorder's `data/latest.json` if under 2 min old; (2) an in-process live collector polling public APIs every 30 s (`LIVE_COLLECT=1`, the default); (3) the bundled `data/demo/snapshot.json`.
+- Health check: `/healthz`. API: `/api/latest`, `/api/sim`, `/api/meta`.
+- Optional env: `BASE_RPC_URL` (a private RPC, to avoid public-RPC 429s), `DASH_POLL_SECONDS`, `BUILDER_CODE` (display only).
+- Geo-block order: `?geo=XX` test override, then an edge country header (`cf-ipcountry` / `x-vercel-ip-country` / `x-country-code`), then an **offline lookup** of the first `X-Forwarded-For` IP (Railway sets it) against the bundled `geoip-country` database (no API key, no network call), then the socket IP. US and territories get HTTP 451. The database is a snapshot; refresh it with `npm update geoip-country`.
+
+## Architecture
+```
+Coinbase API (list, multiplier, nav) --+
+Chainlink NAV feeds (Base) ------------+--> Collector (block-consistent snapshot) --> fair value --> range proposal --> hedge plan
+Aerodrome Slipstream pool (Base RPC) --+          |                                                          |
+Hyperliquid HIP-3 xyz (marks, funding) +          v                                                          v
+                                       data/chunks/*.jsonl  --> paper sim (PREREG)            phase 2: LP executor (viem + Builder Code suffix)
+                                       data/latest.json     --> dashboard / API                          + HIP-3 hedger (API wallet)
+```
+
+## Built during the season (for judges)
+All code in this repo was written from 2026-11-30 onward for Stocks Maxxing. Two pieces were adapted from the author's earlier private research code, and nothing else was reused: the Hyperliquid info-API patterns and the US market-hours check (from an HIP-3 funding monitor), and the PREREG / bootstrap evaluation pattern. See `docs/BUILD_LOG.md`.
+
+## Roadmap
+- **Phase 2:** onchain LP execution with tiny size from a fresh wallet, Builder Code on every tx, and an HIP-3 hedger. It needs the owner's go.
+- **Phase 3:** a public agent page with live positions, fees earned and hedge state, plus a short demo video.
+
+## Safety
+`.env`, keys and wallet files are git-ignored. Phase 1 reads only public data. Results from the sim are exploratory until `PREREG.md` is frozen and a holdout is sealed.
+
+## Fair Swap, onchain stats and history (public pages)
+
+- **`/swap` Fair Swap.** Connect your own wallet (EIP-6963 discovery, injected fallback, Coinbase Wallet / MetaMask deep links on mobile). For NVDAc, GOOGLc and SPCXc it shows the live pool price, the HIP-3 fair value and the premium/discount in bps. It also gives an exact executable quote for your size: an `eth_call` of Aerodrome's MetaQuoter `quoteExactInputSingleV3`, which walks every initialized tick.
+  - You swap USDC <-> token through the Aerodrome Slipstream SwapRouter `0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418`. Its `factory()` is the pools' CLFactory.
+  - Each swap uses `exactInputSingle` with a minimum-received floor (default 0.5%), a 5-minute deadline and an exact-amount approval.
+  - Swaps carry explicit gas limits, because the pool's afterSwap hook reverts `IG` under a tight gas estimate.
+  - No fee, no custody: the server only returns unsigned calldata, and output goes to your own address.
+  - **Builder Code:** every tx carries the ERC-8021 suffix `Attribution.toDataSuffix({ codes: [BUILDER_CODE] })`, following docs.base.org/specifications/builder-codes.
+    - EOAs: `data + suffix`.
+    - ERC-5792 wallets that report the `dataSuffix` capability: `wallet_sendCalls` with that capability.
+    - With no `BUILDER_CODE` env set, building is refused and the page shows "swaps disabled".
+  - Disclaimer and non-US confirmation are required, and the US geo-block stays in place. There's an optional browser-side "alert me when ≥X bps below fair".
+- **`/stats`** counts Swap logs in the three pools whose `sender` is the router and whose tx calldata carries our Builder Code. It shows tx count, unique wallets (swap recipient), USDC volume and per-tx links. The scan is incremental and saved after each 5,000-block chunk to `PERSIST_DIR/stats/`.
+- **`/history`** is the pool vs fair vs NAV chart with a premium panel and US-hours shading. The server appends one point per minute to `PERSIST_DIR/history/*.jsonl` (a Railway volume) on top of a seed exported from the local recorder (`npm run history:export`).
+- **Tests:** `npm run test:swap-fork` runs against a local anvil fork of Base mainnet. It refuses any non-anvil RPC and uses an impersonated throwaway address and a test code. It checks quote == fill, slippage-guard reverts, suffix decode, exact approvals, and that the stats scanner finds exactly the attributed swaps.
+
+## Strategy config is private
+
+NAVigator's engine is open source (MIT), but its tuned strategy parameters are not.
+- **What counts as strategy:** range width, skew, recenter/churn thresholds, hedge bands and sim assumptions.
+- **Where they're read from:** `config/strategy.local.json` (gitignored, along with any `*.local.json`), or a file named by `SM_STRATEGY`.
+- **What's committed:** only `config/strategy.example.json`, with neutral placeholders so everything runs out of the box. They are **not** the values NAVigator uses.
+- **Getting started:** copy it to `config/strategy.local.json` and set your own.
+- **Public demo:** it runs on the placeholders, so its proposed LP ranges and hedges are illustrative. Paper-sim outputs don't embed parameters.
+
+## License
+
+MIT, see `LICENSE`. Not investment advice. Tokenized stocks track the price of the underlying; they are not shares. Not available to US persons.
