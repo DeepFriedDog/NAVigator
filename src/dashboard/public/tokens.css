@@ -1,0 +1,94 @@
+/* NAVigator · design tokens v1.0 — direction "Ledger" (Iris, 1 Dec 2026)
+   Drop in as src/dashboard/public/tokens.css and load BEFORE app.css on all four pages.
+   Fonts: Inter + JetBrains Mono (SIL OFL 1.1). Self-host woff2 in /fonts or fall back to the system stack below. */
+:root {
+  color-scheme: dark;
+
+  /* ---- surfaces ---- */
+  --c-bg:            #0A0D13;  /* page */
+  --c-surface:       #11161F;  /* cards */
+  --c-raised:        #18202C;  /* hero, popovers, hover */
+  --c-inset:         #0D1118;  /* inputs, wells */
+  --c-line:          #2A3342;  /* decorative dividers only (not a control boundary) */
+  --c-line-strong:   #3A4558;  /* card borders */
+  --c-control:       #64708A;  /* input/checkbox/select borders, 3.65:1 on surface (WCAG 1.4.11) */
+
+  /* ---- text ---- */
+  --c-text:          #E9EDF3;  /* 15.4:1 on surface */
+  --c-text-2:        #A3ADBF;  /* 8.0:1  secondary */
+  --c-text-3:        #7C879B;  /* 5.0:1  tertiary / captions (>=4.5 on bg, surface, raised) */
+  --c-link:          #8DB4FF;
+
+  /* ---- brand / action ---- */
+  --c-accent:        #4C8DFF;  /* focus ring, selected state, links on dark: 5.7:1 */
+  --c-primary:       #2A63F0;  /* primary button fill: white text 5.07:1, 3.58:1 vs surface */
+  --c-primary-hover: #3A72FF;
+  --c-on-primary:    #FFFFFF;
+
+  /* ---- price vs fair ----
+     OUTCOME (side-aware; hero only): is YOUR quote better or worse than fair?   always + icon + word + sign
+     DIRECTION (side-agnostic; chips, charts): is the POOL below or above fair?   always + arrow + word + sign
+     Colour is never the only carrier. */
+  --c-better:        #2ED3B0;  --c-better-tint: #10261F;   /* ✓ "better than fair"  9.6:1 */
+  --c-worse:         #F2A63A;  --c-worse-tint:  #2A1F0E;   /* ! "worse than fair"   8.9:1 */
+  --c-below:         #5AAEFF;                              /* ▼ "below fair"        7.7:1 */
+  --c-above:         #F2A63A;                              /* ▲ "above fair"        8.9:1 */
+  --c-at-fair:       #A3ADBF;                              /* ● "at fair"           */
+  --c-fair-line:     #E9EDF3;                              /* the zero / fair line on gauges + charts */
+
+  /* ---- status ---- */
+  --c-ok:            #2ED3B0;
+  --c-warn:          #F2A63A;  --c-warn-tint: #1E1709;  --c-warn-line: #6A4E1C;
+  --c-danger:        #FF6B6B;  --c-danger-tint: #2A1214; --c-danger-line: #6E2A2E;
+  --c-info-tint:     #0F1A2E;  --c-info-line: #24406E;
+
+  /* ---- chart series (history / dashboard) ---- */
+  --c-series-pool:   #4C8DFF;  /* solid 2px  */
+  --c-series-fair:   #E9EDF3;  /* solid 2px — fair is the reference, so it is the neutral "truth" line */
+  --c-series-nav:    #B794F6;  /* dashed 4 3 */
+  --c-session-band:  rgba(124,135,155,.12); /* US regular hours */
+  --c-grid:          #1F2733;
+
+  /* ---- type ---- */
+  --f-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --f-num-features: "tnum" 1, "lnum" 1, "zero" 0;   /* tabular lining numerals everywhere numbers sit in columns */
+
+  --t-hero:   600 clamp(40px, 9vw, 56px)/1.0 var(--f-mono);  /* edge readout */
+  --t-kpi:    600 32px/1.1 var(--f-mono);
+  --t-h1:     650 20px/1.25 var(--f-sans);
+  --t-h2:     600 16px/1.3 var(--f-sans);
+  --t-body:   400 15px/1.5 var(--f-sans);
+  --t-small:  400 13px/1.45 var(--f-sans);
+  --t-cap:    500 12px/1.35 var(--f-sans);   /* labels, uppercase off; letter-spacing .01em */
+  --t-num:    500 15px/1.3 var(--f-mono);
+  --t-num-lg: 600 22px/1.2 var(--f-mono);
+
+  /* ---- spacing (4-pt) ---- */
+  --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 20px;
+  --s-6: 24px; --s-8: 32px; --s-10: 40px; --s-12: 48px;
+
+  /* ---- radius ---- */
+  --r-sm: 6px;  --r-md: 10px; --r-lg: 14px; --r-xl: 20px; --r-pill: 999px;
+
+  /* ---- elevation (dark UI: border + soft shadow, no glow) ---- */
+  --sh-1: 0 1px 0 rgba(255,255,255,.03) inset, 0 1px 2px rgba(0,0,0,.4);
+  --sh-2: 0 1px 0 rgba(255,255,255,.04) inset, 0 8px 24px rgba(0,0,0,.35);
+  --focus: 0 0 0 2px var(--c-bg), 0 0 0 4px var(--c-accent);
+
+  /* ---- layout ---- */
+  --w-page: 1200px;
+  --w-swap-col: 480px;     /* swap column on desktop */
+  --w-side-col: 340px;     /* wallet / alert / how-it-works column */
+  --h-header: 60px;
+  --tap: 44px;             /* minimum touch target */
+
+  /* ---- motion ---- */
+  --m-fast: 120ms; --m-base: 200ms; --ease: cubic-bezier(.2,.7,.2,1);
+}
+/* breakpoints (use in media queries; custom props can't be used in @media):
+   sm  <= 480px  phone (design width 390)
+   md  481–899px  large phone / tablet portrait — single column, wider cards
+   lg  >= 900px   two-column swap layout
+   xl  >= 1280px  page max-width reached */
+@media (prefers-reduced-motion: reduce) { :root { --m-fast: 0ms; --m-base: 0ms; } }

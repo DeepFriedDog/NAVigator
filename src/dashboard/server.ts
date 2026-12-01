@@ -104,7 +104,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === "/healthz") return send(res, 200, JSON.stringify({ ok: true }));
   const { cc, via } = country(req, url);
   if (cc && cfg.geo.blockedCountries.includes(cc)) {
-    return send(res, 451, `<!doctype html><meta charset=utf-8><title>NAVigator - unavailable</title><body style="font-family:system-ui;background:#0b0e14;color:#ddd;padding:40px"><h2>NAVigator is not available in your region</h2><p>This service is not offered to persons in the United States or its territories (detected: ${cc}).</p></body>`, "text/html; charset=utf-8");
+    return send(res, 451, `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0A0D13"><title>NAVigator · not available in your region</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0A0D13;color:#E9EDF3;font:400 15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px;box-sizing:border-box}.b{max-width:520px;background:#11161F;border:1px solid #3A4558;border-radius:16px;padding:32px;box-shadow:0 1px 2px rgba(0,0,0,.4)}.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;margin-bottom:20px}h2{font-size:22px;line-height:1.25;margin:0 0 12px;font-weight:600}p{color:#A3ADBF;margin:0 0 10px}code{font:500 13px ui-monospace,"JetBrains Mono",monospace;color:#E9EDF3;background:#0D1118;border:1px solid #2A3445;border-radius:6px;padding:1px 6px}</style></head><body><main class="b" role="main"><div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</div><h2>NAVigator isn't available in your region</h2><p>This service isn't offered to persons in the United States or its territories. Detected region: <code>${cc}</code>.</p><p>No wallet connection, quotes or transactions are offered on this page.</p></main></body></html>`, "text/html; charset=utf-8");
   }
   if (url.pathname === "/api/latest") {
     const { snap, source } = current();
@@ -152,7 +152,7 @@ http.createServer(async (req, res) => {
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));
   if (p.startsWith(PUB) && fs.existsSync(p) && fs.statSync(p).isFile()) {
     const type = p.endsWith(".html") ? "text/html; charset=utf-8" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".css") ? "text/css" : p.endsWith(".png") ? "image/png" : p.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream";
-    res.writeHead(200, { "Content-Type": type, "Cache-Control": p.endsWith(".png") ? "public, max-age=3600" : "no-store" });
+    res.writeHead(200, { "Content-Type": type, "Cache-Control": p.endsWith(".png") || p.includes("/icons/") ? "public, max-age=3600" : "no-store" });
     return void res.end(fs.readFileSync(p));
   }
   send(res, 404, JSON.stringify({ error: "not found" }));

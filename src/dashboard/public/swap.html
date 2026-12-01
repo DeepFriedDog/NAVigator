@@ -1,127 +1,244 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-GB">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>NAVigator Fair Swap · tokenized stocks at fair value on Base</title>
+<meta name="theme-color" content="#0A0D13" />
+<title>NAVigator · Fair Swap · tokenized stocks at a price you can check</title>
+<meta name="description" content="Swap Coinbase tokenized stocks on Aerodrome from your own wallet, with the 24/7 Hyperliquid fair value next to every quote." />
+<link rel="icon" href="data:image/svg+xml,<svg width='26' height='26' viewBox='0 0 26 26' aria-hidden='true'><rect x='1' y='1' width='24' height='24' rx='7' fill='%2318202C' stroke='%233A4558'/><path d='M5 15.5h16' stroke='%23E9EDF3' stroke-width='1.6' stroke-linecap='round'/><path d='M13 5.5l3.2 8.2h-6.4z' fill='%234C8DFF'/><circle cx='13' cy='15.5' r='1.9' fill='%23E9EDF3'/></svg>" />
+<link rel="stylesheet" href="/tokens.css" />
 <link rel="stylesheet" href="/app.css" />
-<style>
-  .mk { cursor:pointer; transition:border-color .15s } .mk.sel { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc) inset }
-  .big { font-size:22px; font-weight:700 } .row { display:flex; gap:8px; align-items:center } .row > * { flex:1 }
-  .seg { display:flex; border:1px solid var(--line); border-radius:10px; overflow:hidden } .seg button { flex:1; border-radius:0; background:transparent; color:var(--mut) } .seg button.on { background:var(--acc); color:#fff }
-  .disc { font-size:12px; color:var(--mut); border:1px solid var(--line); border-radius:10px; padding:10px; margin:10px 0 } label.chk { display:flex; gap:10px; align-items:flex-start; font-size:13px; margin:8px 0 } label.chk input { width:22px; height:22px; flex:0 0 22px; margin-top:1px }
-  .wallets button { display:flex; gap:8px; align-items:center; width:100%; margin:6px 0; background:#0e131d; border:1px solid var(--line); color:var(--txt) } .wallets img { width:22px; height:22px; border-radius:5px }
-  #log div { margin:4px 0 } .kv td:first-child { color:var(--mut) }
-</style>
 </head>
 <body>
-<header>
-  <div><h1>NAVigator · Fair Swap</h1><div class="sub">Swap Coinbase tokenized stocks on Aerodrome from your own wallet, with the 24/7 Hyperliquid HIP-3 fair value next to every quote</div></div>
-  <nav class="tabs"><a href="/">Dashboard</a><a class="on" href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/stats">Onchain stats</a></nav>
-</header>
-<div class="banner" id="status">loading…</div>
-<div class="banner warn" id="disabled" style="display:none"><b>Swaps disabled.</b> The Base Builder Code for this app isn't configured yet, and NAVigator won't send swaps without ERC-8021 attribution. Live quotes still work.</div>
-<main>
-  <div class="full" id="markets" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))"></div>
-  <div class="card">
-    <h2>Swap <span class="pill" id="route">Aerodrome Slipstream</span></h2>
-    <div class="seg" style="margin:8px 0"><button id="buy" class="on">Buy</button><button id="sell">Sell</button></div>
-    <div class="sub" id="inLabel">You pay (USDC)</div>
-    <div class="row"><input id="amount" inputmode="decimal" placeholder="100" value="100" /><button class="ghost" id="max" style="flex:0 0 auto">Max</button></div>
-    <div class="sub" id="bal" style="margin-top:4px">&nbsp;</div>
-    <div class="row" style="margin-top:10px"><div class="sub" style="flex:0 0 auto">Max slippage</div>
-      <select id="slip"><option value="30">0.30%</option><option value="50" selected>0.50%</option><option value="100">1.00%</option><option value="200">2.00%</option></select></div>
-    <table class="kv" style="margin-top:12px" id="qt"></table>
-    <div class="disc"><b>Read before you swap.</b> These tokens track the price of the underlying stock; they are not shares and carry no shareholder rights. Prices can move fast, especially outside US market hours. Not investment advice. NAVigator takes no fee and never holds your funds: you sign every transaction in your own wallet, and output goes straight to your address. Not available to US persons.</div>
-    <label class="chk"><input type="checkbox" id="nonus" /><span>I confirm I'm not a US person, I'm not in the United States or its territories, and I accept the above.</span></label>
-    <button id="go" style="width:100%" disabled>Connect wallet</button>
-    <div id="log" class="sub" style="margin-top:10px"></div>
-  </div>
-  <div class="card">
-    <h2>Wallet <span class="pill" id="acct">not connected</span></h2>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap" class="on" aria-current="page">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<div class="pagehead"><h1>Swap tokenized stocks at a price you can check</h1><p>Every quote is shown against the 24/7 Hyperliquid fair value, so you can see if you're paying above or below it before you sign.</p></div>
+<div class="banner warn" id="disabled" style="display:none;margin-bottom:var(--s-4)">Swaps are off until this app's Base Builder Code is configured. NAVigator won't send a swap without ERC-8021 attribution. Live quotes still work.</div>
+<div class="layout">
+<div class="col">
+  <div id="markets" role="radiogroup" aria-label="Token"></div>
+  <section class="card swapcard" aria-labelledby="edgeTitle">
+    <div class="hero" id="edge" aria-live="polite">
+      <div class="lbl"><span id="edgeTitle">Pool vs fair value</span><span class="pill" id="fairSrc" title="Fair value = Hyperliquid HIP-3 perp × the token's share multiplier">Fair: HIP-3 ⓘ</span></div>
+      <div class="read"><span class="bps" id="edgeVal">–<small>bps</small></span><span class="out at" id="edgeWord">● At fair</span></div>
+      <p class="why" id="edgeWhy">Loading live prices…</p>
+      <div id="gauge"></div>
+      <div class="legend" id="legend"><span><i style="width:10px;height:10px;border-radius:50%;background:var(--c-at-fair)"></i>Your quote</span><span><i style="width:0;height:0;border:5px solid transparent;border-top:8px solid #A3ADBF;border-bottom:0"></i>Pool price</span><span><i style="width:12px;height:10px;background:#10261F;border:1px solid #1E5A4C"></i><span id="legendSide">Better side for a buy</span></span><span id="legendScale">Scale ±25 bps, linear</span></div>
+    </div>
+    <div class="form">
+      <div class="seg" role="tablist" aria-label="Side"><button id="buy" class="on" role="tab" aria-selected="true">Buy</button><button id="sell" role="tab" aria-selected="false">Sell</button></div>
+      <div class="field">
+        <div class="top2"><span id="inLabel">You pay (USDC)</span><span id="bal"></span></div>
+        <div class="row"><input id="amount" inputmode="decimal" placeholder="100" value="100" aria-labelledby="inLabel" autocomplete="off" /><button class="ghost" id="max">Max</button><span class="tok" id="tokIn"><i style="background:#2775CA"></i>USDC</span></div>
+      </div>
+      <div class="recv"><span class="sub">You receive (exact simulation)</span><span class="v" id="recvVal">–</span></div>
+      <details class="more" id="qtWrap"><summary>Quote details <span class="val">–</span></summary><div class="body">
+        <table class="kv" id="qt"></table>
+        <div class="sub" style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><span>Route</span><span class="pill" id="route">Aerodrome Slipstream</span></div>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:10px"><label for="slip" class="sub" style="flex:1">Max slippage</label><select id="slip" style="width:120px"><option value="30">0.30%</option><option value="50" selected>0.50%</option><option value="100">1.00%</option><option value="200">2.00%</option></select></div>
+      </div></details>
+      <div class="risk" role="note"><b>Read before you swap.</b><ul><li>These tokens track a stock's price. They are not shares and carry no shareholder rights.</li><li>Prices can move fast, especially outside US market hours. Not investment advice.</li><li>NAVigator takes no fee and never holds your funds. You sign every transaction in your own wallet and the output goes straight to your address.</li><li>Not available to US persons.</li></ul></div>
+      <label class="chk" id="chkRow"><input type="checkbox" id="nonus" /><span>I confirm I'm not a US person, I'm not in the United States or its territories, and I accept the above.</span></label>
+      <button id="go" disabled>Connect wallet</button>
+      <div class="steps" id="steps"></div>
+      <div id="txStep" role="status"></div>
+      <details class="more" id="actWrap"><summary>Activity <span class="val" id="actCount">no events</span></summary><div class="body"><div id="log"></div></div></details>
+    </div>
+    <div class="trustcard"><div class="trust" aria-label="Facts you can check">
+      <span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5 8h6"/></svg>No NAVigator fee <span style="color:var(--c-text-3)">(pool fee applies)</span></span>
+      <span title="You sign every transaction in your own wallet; output goes straight to your address"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>Non-custodial</span>
+      <a href="https://github.com/DeepFriedDog/NAVigator" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 4L2 8l4 4M10 4l4 4-4 4"/></svg>Open source (MIT) ↗</a>
+      <a href="/stats"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13V8M8 13V3M13 13V6"/></svg>Onchain stats</a>
+      <a href="https://builder-code-checker.vercel.app/" target="_blank" rel="noopener" id="trustCode" style="display:none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l3 3 7-7"/></svg><span id="trustCodeTxt">Builder Code</span> ↗</a>
+    </div></div>
+  </section>
+</div>
+<aside class="col side">
+  <section class="card"><h2>Wallet <span class="pill" id="acct">not connected</span></h2>
     <div class="wallets" id="wallets"></div>
-    <div class="sub" id="walletHint"></div>
-    <h2 style="margin-top:16px">Alert me <span class="pill">browser only</span></h2>
-    <div class="sub">Notify me while this tab is open when a pool trades at least X bps below fair.</div>
-    <div class="row" style="margin-top:8px"><input id="alertBps" inputmode="numeric" value="30" /><select id="alertSym"><option value="*">any token</option></select><button class="ghost" id="alertBtn" style="flex:0 0 auto">Arm</button></div>
-    <div class="sub" id="alertState" style="margin-top:6px"></div>
-    <h2 style="margin-top:16px">How it works</h2>
-    <div class="sub">Quotes are an exact eth_call simulation of your swap against live pool liquidity (Aerodrome MetaQuoter, every initialized tick it crosses). Fair value is the Hyperliquid HIP-3 perp (oracle in US hours, mid otherwise) × the token's share multiplier. Transactions go to the Aerodrome Slipstream SwapRouter <a id="routerLink" target=_blank>router</a> with <code>exactInputSingle</code>, a minimum-received floor, a 5-minute deadline and an exact-amount approval. Every transaction carries this app's <a href="https://docs.base.org/specifications/builder-codes/" target=_blank>Base Builder Code</a> (ERC-8021 suffix). <a href="/stats">Onchain stats →</a></div>
-  </div>
-</main>
-<script>
-const $ = (id) => document.getElementById(id);
-const fmt = (x, d=2) => x == null || Number.isNaN(x) ? "–" : Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
-const cls = (b) => b == null ? "" : b <= -10 ? "ok" : b < 10 ? "" : b < 40 ? "warn" : "bad";
-const BASE = "0x2105";
-let meta = null, snap = null, sym = "NVDAc", side = "buy", lastQuote = null, provider = null, account = null, qTimer = null;
-const providers = new Map();
+    <div class="sub" id="walletHint" style="margin-top:8px">Base network · chain 8453</div></section>
+  <section class="card"><details class="more"><summary>Price alert <span class="val" id="alertState">Not armed</span></summary><div class="body">
+    <div class="sub">Notify me while this tab is open when a pool trades at least this far below fair.</div>
+    <div class="alertrow"><input id="alertBps" inputmode="numeric" value="30" aria-label="Threshold in bps" /><select id="alertSym" aria-label="Token"><option value="*">Any token</option></select><button class="ghost" id="alertBtn">Arm</button></div>
+    <div class="cap" style="margin-top:6px">bps below fair · browser only</div></div></details></section>
+  <section class="card"><details class="more"><summary>How it works</summary><div class="body sub">
+    <p style="margin:0 0 8px"><b style="color:var(--c-text)">Quote.</b> An exact simulation of your swap against live Aerodrome pool liquidity (MetaQuoter <code>eth_call</code>, every initialized tick it crosses).</p>
+    <p style="margin:0 0 8px"><b style="color:var(--c-text)">Fair value.</b> The Hyperliquid HIP-3 perp (oracle in US hours, mid otherwise) × the token's share multiplier.</p>
+    <p style="margin:0 0 8px"><b style="color:var(--c-text)">Transaction.</b> Sent to the Aerodrome Slipstream <a id="routerLink" target="_blank" rel="noopener">router</a> with <code>exactInputSingle</code>, a minimum-received floor, a 5-minute deadline and an exact-amount approval.</p>
+    <p style="margin:0"><b style="color:var(--c-text)">Attribution.</b> Every transaction carries this app's <a href="https://docs.base.org/specifications/builder-codes/" target="_blank" rel="noopener">Base Builder Code</a> (ERC-8021). <a href="/stats">Onchain stats →</a></p></div></details></section>
+</aside>
+</div>
 
-function log(msg, cl="") { $("log").insertAdjacentHTML("afterbegin", `<div class="${cl}">${new Date().toLocaleTimeString()} · ${msg}</div>`); }
-function premTxt(b) { return b == null ? "–" : b < 0 ? `${fmt(-b,1)} bps below fair` : `${fmt(b,1)} bps above fair`; }
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap" class="on" aria-current="page"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
+<script src="/ui.js"></script>
+<script>
+const BASE = "0x2105";
+const AT = 0.5; // bps: display threshold for "at fair" in the hero
+const ICONS = { metamask: "/icons/metamask.svg", phantom: "/icons/phantom.svg", coinbase: "/icons/coinbase.svg" };
+let meta = null, snap = null, side = "buy", lastQuote = null, provider = null, account = null, walletName = null, qTimer = null, quoting = false, busy = false, qSeq = 0;
+let sym = new URLSearchParams(location.search).get("symbol") || "NVDAc";
+const providers = new Map();
+let events = 0, lastWord = "";
+
+function log(msg, cl = "", spin = false) {
+  $("log").insertAdjacentHTML("afterbegin", `<div class="${cl}">${new Date().toLocaleTimeString()} · ${msg}</div>`);
+  events++; $("actCount").textContent = `${events} event${events === 1 ? "" : "s"}`;
+  const t = $("txStep");
+  t.innerHTML = `${spin ? '<span class="spin" aria-hidden="true"></span>' : cl === "bad" ? '<span aria-hidden="true">⚠</span>' : cl === "ok" ? '<span aria-hidden="true">✓</span>' : ""}<span>${msg}</span>`;
+  t.className = `tx ${cl}`; t.setAttribute("role", cl === "bad" ? "alert" : "status");
+}
+const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 async function loadMarkets() {
-  const l = await fetch("/api/latest").then(r=>r.json()); snap = l.snapshot; if (!snap) return;
-  $("status").innerHTML = `Live: Base block ${snap.block} · ${new Date(snap.ts).toLocaleTimeString()} · ${snap.sessionLabel || ""} · fair = HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × multiplier`;
-  $("markets").innerHTML = snap.names.map(n => `<div class="card mk ${n.symbol===sym?"sel":""}" data-s="${n.symbol}">
-    <h2>${n.symbol} <span class="pill ${cls(n.fair.dexVsFairBps)}">${premTxt(n.fair.dexVsFairBps)}</span></h2>
-    <table class="kv"><tr><td>Pool price</td><td class="big">$${fmt(n.dexMid)}</td></tr><tr><td>Fair value (${n.fair.source})</td><td>$${fmt(n.fair.price)}</td></tr><tr><td>Pool fee now</td><td>${fmt(n.poolMeta.feePips/100,2)} bps</td></tr></table>${n.paused?'<div class="warn sub">paused by issuer</div>':""}</div>`).join("");
-  document.querySelectorAll(".mk").forEach(el => el.onclick = () => { sym = el.dataset.s; loadMarkets(); requote(); });
+  const l = await fetch("/api/latest").then(r => r.json()); snap = l.snapshot; if (!snap) return;
+  if (!snap.names.some(n => n.symbol === sym)) sym = snap.names[0].symbol;
+  setStatus(`Live · ${sessionShort(snap)}`, `Base block ${snap.block.toLocaleString()} · ${new Date(snap.ts).toLocaleTimeString()} · ${snap.sessionLabel || ""} · fair = HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × multiplier`, snap.tsMs);
+  $("markets").innerHTML = snap.names.map(n => `<div class="mk ${n.symbol === sym ? "sel" : ""}" data-s="${n.symbol}" role="radio" aria-checked="${n.symbol === sym}" tabindex="0" title="Pool fee ${fmt(n.poolMeta.feePips / 100, 2)} bps · fair source ${n.fair.source}">
+    <div class="sym">${n.symbol}<span class="dir ${dirCls(n.fair.dexVsFairBps)}">${dirTxt(n.fair.dexVsFairBps)}</span></div>
+    <div class="px">$${fmt(n.dexMid)}</div><div class="fair">Fair $${fmt(n.fair.price)}</div>
+    ${n.paused ? '<div class="warn sub">⚠ Paused by the issuer</div>' : ""}</div>`).join("");
+  document.querySelectorAll(".mk").forEach(el => {
+    el.onclick = () => { if (sym === el.dataset.s) return; sym = el.dataset.s; lastQuote = null; history.replaceState(null, "", `?symbol=${sym}`); loadMarkets(); setSide(side, true); };
+    el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
+  });
   if ($("alertSym").options.length === 1) snap.names.forEach(n => $("alertSym").insertAdjacentHTML("beforeend", `<option>${n.symbol}</option>`));
-  checkAlert();
+  const n = snap.names.find(x => x.symbol === sym);
+  $("fairSrc").textContent = `Fair: HIP-3 ${snap.marketOpen ? "oracle" : "mid"} ⓘ`;
+  $("fairSrc").title = `Fair value = Hyperliquid HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × share multiplier (${sessionShort(snap)}) · source ${n?.fair.source ?? ""}`;
+  renderEdge(); checkAlert();
 }
-function setSide(s) { side = s; $("buy").classList.toggle("on", s==="buy"); $("sell").classList.toggle("on", s==="sell"); $("inLabel").textContent = s==="buy" ? "You pay (USDC)" : `You sell (${sym})`; $("amount").value = s==="buy" ? "100" : "0.5"; requote(); }
+function setSide(s, keepAmount) {
+  side = s; $("buy").classList.toggle("on", s === "buy"); $("sell").classList.toggle("on", s === "sell");
+  $("buy").setAttribute("aria-selected", s === "buy"); $("sell").setAttribute("aria-selected", s === "sell");
+  $("inLabel").textContent = s === "buy" ? "You pay (USDC)" : `You sell (${sym})`;
+  $("tokIn").innerHTML = s === "buy" ? '<i style="background:#2775CA"></i>USDC' : `<i style="background:var(--c-accent)"></i>${sym}`;
+  if (!keepAmount) $("amount").value = s === "buy" ? "100" : "0.5";
+  lastQuote = null; requote();
+}
 $("buy").onclick = () => setSide("buy"); $("sell").onclick = () => setSide("sell");
 $("amount").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(requote, 400); }; $("slip").onchange = requote;
 $("max").onclick = () => { if (lastQuote?.wallet) { $("amount").value = String(lastQuote.wallet.balanceInHuman); requote(); } };
 
 async function requote() {
-  $("inLabel").textContent = side==="buy" ? "You pay (USDC)" : `You sell (${sym})`;
-  const amt = $("amount").value.trim(); if (!amt || !(Number(amt) > 0)) { $("qt").innerHTML = ""; return; }
+  $("inLabel").textContent = side === "buy" ? "You pay (USDC)" : `You sell (${sym})`;
+  const amt = $("amount").value.trim();
+  if (!amt || !(Number(amt) > 0)) { lastQuote = null; $("qt").innerHTML = ""; $("recvVal").textContent = "–"; $("qtWrap").querySelector(".val").textContent = "–"; $("bal").textContent = ""; renderEdge(); updateGo(); return; }
+  const seq = ++qSeq; quoting = true; updateGo();
+  $("edge").setAttribute("aria-busy", "true"); $("qt").setAttribute("aria-busy", "true");
   const qs = new URLSearchParams({ symbol: sym, side, amount: amt, slippageBps: $("slip").value }); if (account) qs.set("owner", account);
-  const r = await fetch("/api/swap/quote?" + qs).then(r=>r.json()).catch(e=>({ error: String(e) }));
-  if (r.error) { $("qt").innerHTML = `<tr><td colspan=2 class=bad>${r.error}</td></tr>`; lastQuote = null; updateGo(); return; }
-  lastQuote = r; const out = side==="buy" ? sym : "USDC", q = r.quote;
-  $("qt").innerHTML = `<tr><td>You receive (exact simulation)</td><td class="big">${fmt(q.amountOutHuman, side==="buy"?6:2)} ${out}</td></tr>
-   <tr><td>Avg price per token</td><td>$${fmt(q.avgPx,4)}</td></tr>
-   <tr><td>HIP-3 fair value</td><td>$${fmt(r.fair,4)}</td></tr>
-   <tr><td>Your price vs fair</td><td class="${cls(r.costVsFairBps)}"><b>${r.costVsFairBps==null?"–":(r.costVsFairBps<=0?`${fmt(-r.costVsFairBps,1)} bps better than fair`:`${fmt(r.costVsFairBps,1)} bps worse than fair`)}</b></td></tr>
-   <tr><td>Price impact (vs pool mid)</td><td>${fmt(r.priceImpactBps,1)} bps · ${q.ticksCrossed} ticks</td></tr>
-   <tr><td>Minimum received (${(r.slippageBps/100).toFixed(2)}%)</td><td>${fmt(r.amountOutMinHuman, side==="buy"?6:2)} ${out}</td></tr>`;
-  $("bal").textContent = r.wallet ? `Balance: ${fmt(r.wallet.balanceInHuman, side==="buy"?2:6)} ${side==="buy"?"USDC":sym}${r.wallet.needsApproval?" · approval needed (exact amount)":""}` : "";
-  updateGo();
+  const r = await fetch("/api/swap/quote?" + qs).then(r => r.json()).catch(e => ({ error: String(e) }));
+  if (seq !== qSeq) return; // a newer quote is in flight
+  quoting = false; $("edge").removeAttribute("aria-busy"); $("qt").removeAttribute("aria-busy");
+  if (r.error) { lastQuote = null; $("qt").innerHTML = `<tr><td colspan=2 class="bad">⚠ ${esc(r.error)}</td></tr>`; $("recvVal").textContent = "–"; $("qtWrap").querySelector(".val").textContent = "quote unavailable"; renderEdge(); updateGo(); return; }
+  lastQuote = r; const out = side === "buy" ? sym : "USDC", q = r.quote, dOut = side === "buy" ? 6 : 2;
+  $("recvVal").textContent = `${fmt(q.amountOutHuman, dOut)} ${out}`;
+  $("qtWrap").querySelector(".val").innerHTML = `<span class="hide-sm">Min. received </span>${fmt(r.amountOutMinHuman, dOut)} · <span class="hide-sm">slippage </span>${(r.slippageBps / 100).toFixed(2)}%`;
+  $("qt").innerHTML = `<tr><td>Avg price per token</td><td>$${fmt(q.avgPx, 4)}</td></tr>
+   <tr><td>HIP-3 fair value</td><td>$${fmt(r.fair, 4)}</td></tr>
+   <tr><td>Pool price vs fair</td><td><span class="dir ${dirCls(r.dexVsFairBps)}">${dirTxt(r.dexVsFairBps)}</span></td></tr>
+   <tr><td>Price impact (incl. pool fee)</td><td>${fmt(r.priceImpactBps, 1)} bps · ${q.ticksCrossed} tick${q.ticksCrossed === 1 ? "" : "s"}</td></tr>
+   <tr><td>Minimum received (${(r.slippageBps / 100).toFixed(2)}%)</td><td>${fmt(r.amountOutMinHuman, dOut)} ${out}</td></tr>`;
+  const bal = $("bal");
+  if (r.wallet) { bal.textContent = `${r.wallet.enough ? "" : "⚠ "}Balance ${fmt(r.wallet.balanceInHuman, side === "buy" ? 2 : 6)} ${side === "buy" ? "USDC" : sym}`; bal.classList.toggle("bad", !r.wallet.enough); }
+  else { bal.textContent = ""; bal.classList.remove("bad"); }
+  renderEdge(); updateGo();
 }
+
 function updateGo() {
-  const b = $("go");
-  if (!meta?.swap?.enabled) { b.disabled = true; b.textContent = "Swaps disabled (Builder Code not set)"; return; }
-  if (!account) { b.disabled = false; b.textContent = "Connect wallet"; return; }
-  if (!lastQuote) { b.disabled = true; b.textContent = "Enter an amount"; return; }
-  if (lastQuote.wallet && !lastQuote.wallet.enough) { b.disabled = true; b.textContent = "Insufficient balance"; return; }
-  if (!$("nonus").checked) { b.disabled = true; b.textContent = "Confirm the checkbox to swap"; return; }
-  b.disabled = false; b.textContent = `${lastQuote.wallet?.needsApproval ? "Approve + " : ""}${side==="buy"?"Buy":"Sell"} ${sym}`;
+  const b = $("go"), st = $("steps"), chk = $("chkRow"); chk.classList.remove("need");
+  const tok = side === "buy" ? "USDC" : sym, w = lastQuote?.wallet;
+  const set = (label, dis, hint = "") => { b.textContent = label; b.disabled = dis; st.innerHTML = hint; };
+  if (busy) return set("Waiting for confirmation…", true, "");
+  if (!meta?.swap?.enabled) return set("Swaps unavailable right now", true, "Live quotes still work.");
+  if (!account) return set("Connect wallet", false, "See the price first. Connect when you're ready.");
+  if (quoting) return set("Getting quote…", true, "Checking the pool…");
+  if (!lastQuote) return set("Enter an amount", true, "Enter how much you want to swap.");
+  if (w && !w.enough) return set("Insufficient balance", true, `You have ${fmt(w.balanceInHuman, side === "buy" ? 2 : 6)} ${tok}. Lower the amount or add funds.`);
+  if (!$("nonus").checked) { chk.classList.add("need"); return set("Confirm the checkbox to swap", true, "One step left: confirm the checkbox."); }
+  if (w?.needsApproval) return set(`Approve ${tok}, then ${side} ${sym}`, false, `<b>Step 1 of 2</b> · approval is for exactly ${esc($("amount").value.trim())} ${tok}, not unlimited`);
+  set(`${side === "buy" ? "Buy" : "Sell"} ${sym}`, false, "");
 }
 $("nonus").onchange = updateGo;
+
+// ---- hero: edge readout + gauge ----
+function renderEdge() {
+  const n = snap?.names.find(x => x.symbol === sym); if (!n) return;
+  const q = lastQuote, has = !!(q && q.costVsFairBps != null && q.symbol === sym && q.side === side);
+  const v = has ? q.costVsFairBps : n.fair.dexVsFairBps;
+  $("edgeTitle").textContent = has ? `Your quote vs fair value · ${side === "buy" ? "Buy" : "Sell"} ${sym}` : `Pool vs fair value · ${sym}`;
+  $("edgeVal").innerHTML = `${fmt(Math.abs(v ?? 0), 1)}<small>bps</small>`;
+  const w = $("edgeWord"); let word;
+  if (has) { const k = v <= -AT ? "better" : v >= AT ? "worse" : "at"; w.className = `out ${k}`; word = { better: "✓ Better than fair", worse: "! Worse than fair", at: "● At fair" }[k]; }
+  else { w.className = "out at"; word = v == null ? "–" : Math.abs(v) < 1 ? "● Pool at fair" : v < 0 ? "▼ Pool below fair" : "▲ Pool above fair"; }
+  w.textContent = word;
+  if (word !== lastWord) { $("edge").setAttribute("aria-live", "polite"); lastWord = word; } else $("edge").setAttribute("aria-live", "off");
+  $("edgeWhy").textContent = has
+    ? `${side === "buy" ? "You'd pay" : "You'd get"} $${fmt(q.quote.avgPx, 2)} per ${sym}. Fair value is $${fmt(q.fair, 2)}. Price impact of ${fmt(q.priceImpactBps, 1)} bps includes the ${fmt(n.poolMeta.feePips / 100, 1)} bps pool fee.`
+    : account ? `${sym} pool $${fmt(n.dexMid)} · fair $${fmt(n.fair.price)}. Enter an amount to see your exact price.` : `${sym} pool $${fmt(n.dexMid)} · fair $${fmt(n.fair.price)}. See the price first. Connect when you're ready.`;
+  const qPos = has ? (side === "buy" ? v : -v) : null;
+  const k = has ? (v <= -AT ? "better" : v >= AT ? "worse" : "at") : "at";
+  drawGauge($("gauge"), { pool: n.fair.dexVsFairBps, quote: qPos, side, cls: k });
+}
+function drawGauge(el, { pool, quote, side, cls }) {
+  const W = Math.max(280, Math.round(el.clientWidth || 560)), H = 92, P = 14;
+  const m = Math.max(Math.abs(pool ?? 0), Math.abs(quote ?? 0));
+  const S = m <= 25 ? 25 : m <= 100 ? 100 : 500;
+  const X = (b) => P + (Math.max(-S, Math.min(S, b)) + S) / (2 * S) * (W - 2 * P), z = X(0);
+  const good = side === "buy" ? [P, z] : [z, W - P];
+  const col = { better: "#2ED3B0", worse: "#F2A63A", at: "#A3ADBF" }[cls];
+  let ticks = ""; for (let i = -5; i <= 5; i++) { const t = i * S / 5; ticks += `<line x1="${X(t).toFixed(1)}" x2="${X(t).toFixed(1)}" y1="38" y2="${i % 2 === 0 || Math.abs(i) === 5 ? 46 : 43}" stroke="#7C879B"/>`; }
+  const off = (b) => b != null && Math.abs(b) > S;
+  const lab = (t, a = "middle") => `<text x="${X(t).toFixed(1)}" y="62" text-anchor="${a}">${t > 0 ? "+" : ""}${t}${(t === S && (off(pool) && pool > 0 || off(quote) && quote > 0)) || (t === -S && (off(pool) && pool < 0 || off(quote) && quote < 0)) ? " ›" : ""}</text>`;
+  const small = W < 400, mid = S * 0.4;
+  const lt = side === "buy" ? (small ? "◀ below fair · cheaper" : "◀ below fair · cheaper for buyers") : "◀ below fair";
+  const rt = side === "sell" ? (small ? "better · above fair ▶" : "better for sellers · above fair ▶") : "above fair ▶";
+  const aria = `Price versus fair value, from ${S} bps below to ${S} bps above. Pool ${pool == null ? "unknown" : `${fmt(Math.abs(pool), 1)} bps ${pool < 0 ? "below" : "above"} fair`}${quote == null ? "" : `, your quote ${fmt(Math.abs(quote), 1)} bps ${quote < 0 ? "below" : "above"} fair`}.`;
+  el.innerHTML = `<svg class="gauge" viewBox="0 0 ${W} ${H}" role="img" aria-label="${aria}">
+   <rect x="${good[0].toFixed(1)}" y="18" width="${(good[1] - good[0]).toFixed(1)}" height="20" rx="3" fill="#10261F"/>
+   <rect x="${P}" y="27" width="${W - 2 * P}" height="2" fill="#3A4558"/>${ticks}
+   <line x1="${z.toFixed(1)}" x2="${z.toFixed(1)}" y1="10" y2="48" stroke="#E9EDF3" stroke-width="2"/>
+   <text x="${z.toFixed(1)}" y="62" text-anchor="middle" fill="#E9EDF3" font-weight="600">Fair</text>${lab(-S)}${lab(-mid)}${lab(mid)}${lab(S)}
+   ${pool != null ? `<path d="M${X(pool).toFixed(1)} 38 l-6 -9 h12z" fill="#A3ADBF"/>` : ""}
+   ${quote != null ? `<circle cx="${X(quote).toFixed(1)}" cy="28" r="8" fill="${col}" stroke="#0A0D13" stroke-width="3"/>` : ""}
+   <text x="${P}" y="84" text-anchor="start" fill="#A3ADBF">${lt}</text><text x="${W - P}" y="84" text-anchor="end" fill="#A3ADBF">${rt}</text></svg>`;
+  $("legend").querySelector("i").style.background = col;
+  $("legendSide").textContent = `Better side for a ${side}`; $("legendScale").textContent = `Scale ±${S} bps, linear`;
+}
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(renderEdge, 120); });
 
 // ---- wallets: EIP-6963 discovery, injected fallback, mobile deep links ----
 window.addEventListener("eip6963:announceProvider", (e) => { providers.set(e.detail.info.uuid, e.detail); renderWallets(); });
 window.dispatchEvent(new Event("eip6963:requestProvider"));
-function renderWallets() {
+function iconFor(info) {
+  if (info.icon && /^data:image\/|^https:\/\//.test(info.icon)) return info.icon;
+  const n = (info.name || "").toLowerCase();
+  return n.includes("metamask") ? ICONS.metamask : n.includes("phantom") ? ICONS.phantom : n.includes("coinbase") || n.includes("base") ? ICONS.coinbase : "";
+}
+function walletList() {
   const list = [...providers.values()];
-  if (!list.length && window.ethereum) list.push({ info: { uuid: "injected", name: window.ethereum.isCoinbaseWallet ? "Coinbase Wallet" : "Browser wallet", icon: "" }, provider: window.ethereum });
-  const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent), here = location.href.replace(/^https?:\/\//, "");
-  $("wallets").innerHTML = list.map(p => `<button data-u="${p.info.uuid}">${p.info.icon?`<img src="${p.info.icon}" alt="">`:""}${p.info.name}</button>`).join("") ||
-    (mobile ? `<button onclick="location.href='https://go.cb-w.com/dapp?cb_url='+encodeURIComponent(location.href)">Open in Coinbase Wallet / Base app</button><button onclick="location.href='https://metamask.app.link/dapp/${here}'">Open in MetaMask</button>` : `<div class="sub">No browser wallet found. Install Coinbase Wallet or another EIP-6963 wallet, or open this page in your wallet app's browser.</div>`);
+  if (!list.length && window.ethereum) list.push({ info: { uuid: "injected", name: window.ethereum.isCoinbaseWallet ? "Coinbase Wallet" : window.ethereum.isPhantom ? "Phantom" : window.ethereum.isMetaMask ? "MetaMask" : "Browser wallet", icon: "" }, provider: window.ethereum });
+  return list;
+}
+function renderWallets() {
+  const list = walletList(), mobile = /Android|iPhone|iPad/i.test(navigator.userAgent), here = location.href.replace(/^https?:\/\//, "");
+  const btn = (p) => { const ic = iconFor(p.info); return `<button data-u="${esc(p.info.uuid)}">${ic ? `<img src="${esc(ic)}" alt="" width="24" height="24">` : '<span class="wi" style="background:var(--c-raised)"></span>'}${esc(p.info.name)}${walletName === p.info.name && account ? '<span class="k">Connected</span>' : ""}</button>`; };
+  $("wallets").innerHTML = list.map(btn).join("") ||
+    (mobile ? `<button data-link="cb"><img src="${ICONS.coinbase}" alt="" width="24" height="24">Open in Coinbase Wallet / Base app</button><button data-link="mm"><img src="${ICONS.metamask}" alt="" width="24" height="24">Open in MetaMask</button><button data-link="ph"><img src="${ICONS.phantom}" alt="" width="24" height="24">Open in Phantom</button>`
+      : `<div class="sub" style="margin-top:8px">No browser wallet found. Install <a href="https://www.coinbase.com/wallet" target="_blank" rel="noopener">Coinbase Wallet</a>, <a href="https://metamask.io/" target="_blank" rel="noopener">MetaMask</a> or <a href="https://phantom.com/" target="_blank" rel="noopener">Phantom</a>, or open this page in your wallet app's browser.</div>`);
   document.querySelectorAll("#wallets button[data-u]").forEach(b => b.onclick = () => connect(list.find(p => p.info.uuid === b.dataset.u)));
+  const links = { cb: () => "https://go.cb-w.com/dapp?cb_url=" + encodeURIComponent(location.href), mm: () => "https://metamask.app.link/dapp/" + here, ph: () => "https://phantom.app/ul/browse/" + encodeURIComponent(location.href) + "?ref=" + encodeURIComponent(location.origin) };
+  document.querySelectorAll("#wallets button[data-link]").forEach(b => b.onclick = () => { location.href = links[b.dataset.link](); });
 }
 setTimeout(renderWallets, 300);
 async function connect(p) {
   try {
     provider = p.provider; [account] = await provider.request({ method: "eth_requestAccounts" });
-    await ensureBase();
-    $("acct").textContent = `${p.info.name} · ${account.slice(0,6)}…${account.slice(-4)}`; $("acct").className = "pill ok";
-    provider.on?.("accountsChanged", (a) => { account = a[0] || null; requote(); });
-    log(`connected ${account}`); requote();
-  } catch (e) { log(`connect failed: ${e.message || e}`, "bad"); }
+    await ensureBase(); walletName = p.info.name;
+    $("acct").textContent = `${p.info.name} · ${short(account)}`; $("acct").className = "pill ok";
+    provider.on?.("accountsChanged", (a) => { account = a[0] || null; if (!account) { $("acct").textContent = "not connected"; $("acct").className = "pill"; } renderWallets(); requote(); });
+    log(`Connected ${short(account)}`); renderWallets(); requote();
+  } catch (e) { log(e?.code === 4001 ? "You cancelled in your wallet. Nothing was sent." : `Couldn't connect: ${esc(e.message || e)}`, "bad"); }
 }
 async function ensureBase() {
   const cid = await provider.request({ method: "eth_chainId" }); if (cid === BASE) return;
@@ -129,12 +246,12 @@ async function ensureBase() {
   catch (e) { if (e.code === 4902) await provider.request({ method: "wallet_addEthereumChain", params: [{ chainId: BASE, chainName: "Base", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: ["https://mainnet.base.org"], blockExplorerUrls: ["https://basescan.org"] }] }); else throw e; }
 }
 async function waitReceipt(hash) {
-  for (let i = 0; i < 120; i++) { const r = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] }).catch(()=>null); if (r) return r; await new Promise(r=>setTimeout(r, 1500)); }
-  throw new Error("timed out waiting for receipt");
+  for (let i = 0; i < 120; i++) { const r = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] }).catch(() => null); if (r) return r; await new Promise(r => setTimeout(r, 1500)); }
+  throw new Error("timed out waiting for the receipt");
 }
 async function build() {
   const qs = new URLSearchParams({ symbol: sym, side, amount: $("amount").value.trim(), slippageBps: $("slip").value, owner: account, confirmNonUS: "1" });
-  const r = await fetch("/api/swap/build?" + qs).then(r=>r.json()); if (r.error) throw new Error(r.error);
+  const r = await fetch("/api/swap/build?" + qs).then(r => r.json()); if (r.error) throw new Error(r.error);
   // client-side checks: attribution suffix on every tx, router target, our own address as recipient
   const sfx = meta.swap && meta.dataSuffix ? meta.dataSuffix.slice(2).toLowerCase() : null;
   for (const t of r.txs) if (!sfx || !t.data.toLowerCase().endsWith(sfx)) throw new Error("refusing: tx missing Builder Code suffix");
@@ -142,10 +259,14 @@ async function build() {
   if (sw.to.toLowerCase() !== meta.swap.router.toLowerCase() || !sw.data.toLowerCase().includes(account.slice(2).toLowerCase())) throw new Error("refusing: unexpected router or recipient");
   return r;
 }
-const link = (h) => `<a href="https://basescan.org/tx/${h}" target=_blank>${h.slice(0,10)}…</a>`;
+const link = (h) => `<a href="https://basescan.org/tx/${h}" target="_blank" rel="noopener">View on BaseScan ↗</a>`;
+const checker = `<a href="https://builder-code-checker.vercel.app/" target="_blank" rel="noopener">Check Builder Code ↗</a>`;
 async function doSwap() {
-  if (!account) { const l = [...providers.values()]; if (l.length === 1) return connect(l[0]); if (!l.length && window.ethereum) return connect({ info: { name: "Browser wallet" }, provider: window.ethereum }); log("pick a wallet on the right"); return; }
-  $("go").disabled = true;
+  if (!account) {
+    const l = walletList(); if (l.length === 1) return connect(l[0]);
+    $("wallets").scrollIntoView({ behavior: "smooth", block: "center" }); log("Choose a wallet to connect."); return;
+  }
+  busy = true; updateGo(); let lastHash = null;
   try {
     await ensureBase();
     let r = await build();
@@ -153,35 +274,43 @@ async function doSwap() {
     const c = caps && (caps[BASE] || caps["8453"]);
     if (c?.dataSuffix?.supported) {
       // ERC-5792 smart wallet: batch approve+swap; the wallet appends the suffix to the userOp callData (dataSuffix capability)
-      log("sending batched calls (wallet_sendCalls + dataSuffix capability)…");
+      log("Confirm in your wallet (approval and swap in one step).", "", true);
       const id = await provider.request({ method: "wallet_sendCalls", params: [{ version: "2.0.0", chainId: BASE, from: account, atomicRequired: false, calls: r.txs.map(t => ({ to: t.to, data: t.dataNoSuffix, value: "0x0" })), capabilities: { dataSuffix: { value: r.dataSuffix, optional: false } } }] });
       const bid = typeof id === "string" ? id : id.id;
-      for (let i = 0; i < 120; i++) { const s = await provider.request({ method: "wallet_getCallsStatus", params: [bid] }).catch(()=>null); if (s && (s.status === 200 || s.status === "CONFIRMED" || s.receipts?.length)) { (s.receipts||[]).forEach(x => log(`confirmed ${link(x.transactionHash)}`, "ok")); break; } await new Promise(r=>setTimeout(r,1500)); }
+      log("Waiting for Base to confirm…", "", true);
+      for (let i = 0; i < 120; i++) { const s = await provider.request({ method: "wallet_getCallsStatus", params: [bid] }).catch(() => null); if (s && (s.status === 200 || s.status === "CONFIRMED" || s.receipts?.length)) { const h = s.receipts?.at(-1)?.transactionHash; log(`Swap confirmed. ${h ? link(h) + " · " : ""}${checker}`, "ok"); break; } if (s && (s.status >= 400 || s.status === "FAILED")) throw new Error("the batch failed or reverted"); await new Promise(r => setTimeout(r, 1500)); }
     } else {
       // EOA: data already = calldata + ERC-8021 suffix
       const ap = r.txs.find(t => t.kind === "approve");
       if (ap) {
-        log("1/2 approve exact amount in your wallet…");
-        const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: ap.to, data: ap.data, value: "0x0", gas: ap.gas }] });
-        const rc = await waitReceipt(h); if (rc.status !== "0x1") throw new Error("approval failed"); log(`approved ${link(h)}`, "ok");
+        log("1 of 2 · Approve the exact amount in your wallet.", "", true);
+        const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: ap.to, data: ap.data, value: "0x0", gas: ap.gas }] }); lastHash = h;
+        log("Waiting for Base to confirm the approval…", "", true);
+        const rc = await waitReceipt(h); if (rc.status !== "0x1") throw Object.assign(new Error("the approval reverted"), { reverted: true });
+        log(`Approval confirmed. ${link(h)}`, "ok");
         r = await build(); // fresh quote + deadline after approval
       }
-      const sw = r.txs.find(t => t.kind === "swap");
-      log(`${ap?"2/2 ":""}confirm the swap in your wallet (min received ${fmt(r.amountOutMinHuman, side==="buy"?6:2)})…`);
-      const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: sw.to, data: sw.data, value: "0x0", gas: sw.gas }] });
+      const sw = r.txs.find(t => t.kind === "swap"), dOut = side === "buy" ? 6 : 2;
+      log(`${ap ? "2 of 2 · " : ""}Confirm the swap in your wallet. Minimum received ${fmt(r.amountOutMinHuman, dOut)} ${side === "buy" ? sym : "USDC"}.`, "", true);
+      const h = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: sw.to, data: sw.data, value: "0x0", gas: sw.gas }] }); lastHash = h;
+      log("Waiting for Base to confirm…", "", true);
       const rc = await waitReceipt(h);
-      if (rc.status !== "0x1") throw new Error(`swap reverted (price moved past your limit?) ${link(h)}`);
-      log(`swap confirmed ${link(h)} · <a href="https://builder-code-checker.vercel.app/" target=_blank>check attribution</a>`, "ok");
+      if (rc.status !== "0x1") throw Object.assign(new Error("reverted"), { reverted: true });
+      log(`Swap confirmed. ${link(h)} · ${checker}`, "ok");
     }
-    requote(); loadMarkets();
-  } catch (e) { log(String(e.message || e), "bad"); }
-  finally { updateGo(); }
+    lastQuote = null; loadMarkets();
+  } catch (e) {
+    const tail = lastHash ? ` ${link(lastHash)}` : "";
+    if (e?.code === 4001 || /user (rejected|denied)|rejected the request/i.test(e?.message || "")) log("You cancelled in your wallet. Nothing was sent.", "bad");
+    else if (e?.reverted || /revert|too little received/i.test(e?.message || "")) { log(`The swap didn't go through. Nothing was swapped. A reverted transaction still costs gas. You can raise max slippage in Quote details.${tail}`, "bad"); $("qtWrap").open = true; }
+    else log(`Something went wrong: ${esc(e?.message || e)}${tail}`, "bad");
+  } finally { busy = false; requote(); }
 }
 $("go").onclick = doSwap;
 
 // ---- browser-side alert ----
 let armed = JSON.parse(localStorage.getItem("navAlert") || "null"), lastFired = 0;
-function alertUi() { $("alertState").textContent = armed ? `Armed: ${armed.sym === "*" ? "any token" : armed.sym} ≥ ${armed.bps} bps below fair (checks every 15s while this tab is open)` : "Not armed"; $("alertBtn").textContent = armed ? "Disarm" : "Arm"; }
+function alertUi() { $("alertState").textContent = armed ? `Armed: ${armed.sym === "*" ? "any token" : armed.sym} ≥ ${armed.bps} bps below` : "Not armed"; $("alertBtn").textContent = armed ? "Disarm" : "Arm"; }
 $("alertBtn").onclick = async () => {
   if (armed) { armed = null; localStorage.removeItem("navAlert"); return alertUi(); }
   if ("Notification" in window && Notification.permission === "default") await Notification.requestPermission();
@@ -191,14 +320,15 @@ function checkAlert() {
   if (!armed || !snap || Date.now() - lastFired < 10 * 60_000) return;
   const hit = snap.names.filter(n => (armed.sym === "*" || n.symbol === armed.sym) && n.fair.dexVsFairBps != null && n.fair.dexVsFairBps <= -armed.bps);
   if (!hit.length) return; lastFired = Date.now();
-  const msg = hit.map(n => `${n.symbol} pool $${fmt(n.dexMid)} is ${fmt(-n.fair.dexVsFairBps,1)} bps below fair $${fmt(n.fair.price)}`).join("; ");
-  log("ALERT: " + msg, "ok"); if ("Notification" in window && Notification.permission === "granted") new Notification("NAVigator: below fair", { body: msg });
+  const msg = hit.map(n => `${n.symbol} pool $${fmt(n.dexMid)} is ▼ ${fmt(-n.fair.dexVsFairBps, 1)} bps below fair $${fmt(n.fair.price)}`).join("; ");
+  log("Alert: " + msg, "ok"); if ("Notification" in window && Notification.permission === "granted") new Notification("NAVigator: below fair", { body: msg });
 }
 (async () => {
-  meta = await fetch("/api/meta").then(r=>r.json());
+  meta = await fetch("/api/meta").then(r => r.json());
   $("disabled").style.display = meta.swap?.enabled ? "none" : "block";
   $("routerLink").href = `https://basescan.org/address/${meta.swap.router}`;
-  alertUi(); await loadMarkets(); requote(); setInterval(loadMarkets, 15000); setInterval(() => { if (lastQuote) requote(); }, 20000);
+  if (meta.builderCode) { $("trustCode").style.display = ""; $("trustCodeTxt").textContent = `Builder Code ${meta.builderCode}`; }
+  alertUi(); await loadMarkets(); setSide(side, true); setInterval(loadMarkets, 15000); setInterval(() => { if (lastQuote && !busy) requote(); }, 20000);
 })();
 </script>
 </body>

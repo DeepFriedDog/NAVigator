@@ -1,34 +1,54 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-GB">
 <head>
-<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>NAVigator · Onchain stats (Builder Code attribution)</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0A0D13" />
+<title>NAVigator · Onchain stats</title>
+<meta name="description" content="Fair Swap transactions attributed with this app's Base Builder Code (ERC-8021), counted from Base chain data." />
+<link rel="icon" href="data:image/svg+xml,<svg width='26' height='26' viewBox='0 0 26 26' aria-hidden='true'><rect x='1' y='1' width='24' height='24' rx='7' fill='%2318202C' stroke='%233A4558'/><path d='M5 15.5h16' stroke='%23E9EDF3' stroke-width='1.6' stroke-linecap='round'/><path d='M13 5.5l3.2 8.2h-6.4z' fill='%234C8DFF'/><circle cx='13' cy='15.5' r='1.9' fill='%23E9EDF3'/></svg>" />
+<link rel="stylesheet" href="/tokens.css" />
 <link rel="stylesheet" href="/app.css" />
-<style> .kpi { font-size:28px; font-weight:800 } </style>
 </head>
 <body>
-<header>
-  <div><h1>NAVigator · Onchain stats</h1><div class="sub">Every Fair Swap transaction carries our Base Builder Code (ERC-8021). This page counts them straight from Base chain data.</div></div>
-  <nav class="tabs"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a class="on" href="/stats">Onchain stats</a></nav>
-</header>
-<div class="banner" id="status">loading…</div>
-<main id="grid"></main>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/stats" class="on" aria-current="page">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<div class="pagehead"><h1>Onchain stats</h1><p>Every Fair Swap carries our Base Builder Code (ERC-8021). This page counts those swaps straight from Base chain data, so anyone can check them.</p></div>
+<div class="grid3" id="grid"><div class="full kpis"><section class="card"><div class="skel" style="height:44px"></div></section><section class="card"><div class="skel" style="height:44px"></div></section><section class="card"><div class="skel" style="height:44px"></div></section></div></div>
+
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats" class="on" aria-current="page"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
+<script src="/ui.js"></script>
 <script>
-const fmt = (x, d=0) => x == null ? "–" : Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
-async function load() {
-  const s = await fetch("/api/stats").then(r=>r.json());
-  const method = `Method: read every <code>Swap</code> log in the NVDAc, GOOGLc and SPCXc Aerodrome pools whose <code>sender</code> is the Slipstream SwapRouter <a href="https://basescan.org/address/${s.router}" target=_blank><code>${s.router.slice(0,10)}…</code></a>, then keep the transactions whose calldata carries our ERC-8021 Builder Code. Wallet = the swap recipient. Volume = USDC leg. Approvals aren't counted. Verify any transaction yourself with the <a href="https://builder-code-checker.vercel.app/" target=_blank>Builder Code checker</a>.`;
-  if (!s.enabled) { document.getElementById("status").innerHTML = `<b>Not counting yet:</b> ${s.reason}.`; document.getElementById("grid").innerHTML = `<div class="card full"><h2>How this page counts</h2><div class="sub">${method}</div><div class="sub" style="margin-top:8px">Pools: ${s.pools.map(p=>`<a href="https://basescan.org/address/${p.pool}" target=_blank>${p.symbol}</a>`).join(" · ")}</div></div>`; return; }
-  document.getElementById("status").innerHTML = `Builder Code <code>${s.code}</code> · suffix <code class=mono>${s.suffix}</code> · scanned blocks ${fmt(s.startBlock)} → ${fmt(s.scannedThrough)} (${fmt(s.routerSwapsScanned)} router swaps checked) · updated ${s.updatedAt ? new Date(s.updatedAt).toLocaleTimeString() : "–"}${s.lastError?` · <span class=warn>last RPC error: ${s.lastError}</span>`:""}`;
-  const rows = s.txs.map(t => `<tr><td>${t.ts?new Date(t.ts*1000).toLocaleString():t.block}</td><td>${t.symbol}</td><td class="${t.side==="buy"?"ok":"warn"}">${t.side}</td><td>$${fmt(t.usd,2)}</td><td class=mono><a href="https://basescan.org/address/${t.wallet}" target=_blank>${t.wallet.slice(0,6)}…${t.wallet.slice(-4)}</a></td><td class=mono><a href="https://basescan.org/tx/${t.tx}" target=_blank>${t.tx.slice(0,10)}…</a></td></tr>`).join("");
-  document.getElementById("grid").innerHTML = `
-   <div class="card"><div class="sub">Attributed swaps</div><div class="kpi">${fmt(s.txCount)}</div></div>
-   <div class="card"><div class="sub">Unique wallets</div><div class="kpi">${fmt(s.uniqueWallets)}</div></div>
-   <div class="card"><div class="sub">Volume (USDC)</div><div class="kpi">$${fmt(s.volumeUsd,2)}</div></div>
-   <div class="card full"><h2>By pool</h2><table><tr class=sub><th>Token</th><th>Swaps</th><th>Wallets</th><th>Volume</th></tr>${s.perPool.map(p=>`<tr><td>${p.symbol}</td><td>${fmt(p.txCount)}</td><td>${fmt(p.wallets)}</td><td>$${fmt(p.volumeUsd,2)}</td></tr>`).join("")}</table></div>
-   <div class="card full"><h2>Transactions <a class="pill" href="https://builder-code-checker.vercel.app/" target=_blank>Builder Code checker ↗</a></h2>${rows?`<div style="overflow-x:auto"><table><tr class=sub><th>Time</th><th>Token</th><th>Side</th><th>USDC</th><th>Wallet</th><th>Tx</th></tr>${rows}</table></div>`:`<div class=sub>No attributed swaps yet. Be the first on <a href="/swap">Fair Swap</a>.</div>`}</div>
-   <div class="card full"><h2>How this page counts</h2><div class="sub">${method}</div></div>`;
+const n0 = (x, d = 0) => fmt(x, d);
+const CHECKER = "https://builder-code-checker.vercel.app/";
+async function chip() {
+  try { const l = await fetch("/api/latest").then(r => r.json()); const s = l.snapshot; if (s) setStatus(`${String(l.source).startsWith("live") ? "Live" : "Demo data"} · ${sessionShort(s)}`, `Base block ${s.block.toLocaleString()} · ${new Date(s.ts).toLocaleString()} · ${s.sessionLabel || ""}`, s.tsMs); } catch { }
 }
+async function load() {
+  chip();
+  let s; try { s = await fetch("/api/stats").then(r => r.json()); } catch (e) { $("grid").innerHTML = `<div class="banner bad full">⚠ Couldn't load stats: ${esc(e)}</div>`; return; }
+  const pools = (s.pools || []).map(p => p.symbol).join(", ").replace(/, ([^,]*)$/, " and $1");
+  const method = `<p style="margin:0 0 8px">Reads every <code>Swap</code> log in the ${pools} Aerodrome pools whose sender is the Slipstream SwapRouter <a href="https://basescan.org/address/${s.router}" target="_blank" rel="noopener"><code>${s.router.slice(0, 10)}…</code></a>, then keeps transactions whose calldata carries Builder Code ${s.code ? `<code>${esc(s.code)}</code>` : "this app's Builder Code"}. Wallet = swap recipient. Volume = USDC leg. Approvals aren't counted.</p>
+   <p style="margin:0">Pools: ${(s.pools || []).map(p => `<a href="https://basescan.org/address/${p.pool}" target="_blank" rel="noopener">${p.symbol} ↗</a>`).join(" · ")}. Check any transaction yourself with the <a href="${CHECKER}" target="_blank" rel="noopener">Builder Code checker ↗</a>.</p>`;
+  if (!s.enabled) {
+    $("grid").innerHTML = `<div class="banner warn full" style="margin:0">⚠ Not counting yet: ${esc(s.reason)}.</div>
+     <section class="card full"><details class="more" style="border:0;margin:0" open><summary>How this page counts · verify it yourself</summary><div class="body sub">${method}</div></details></section>`; return;
+  }
+  const rows = s.txs.map(t => `<tr><td data-label="Time">${t.ts ? new Date(t.ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "block " + t.block}</td><td data-label="Token">${t.symbol}</td><td data-label="Side">${t.side === "buy" ? "Buy" : "Sell"}</td><td class="r n" data-label="USDC">$${n0(t.usd, 2)}</td><td class="mono" data-label="Wallet"><a href="https://basescan.org/address/${t.wallet}" target="_blank" rel="noopener">${t.wallet.slice(0, 6)}…${t.wallet.slice(-4)}</a></td><td class="mono" data-label="Tx"><a href="https://basescan.org/tx/${t.tx}" target="_blank" rel="noopener">${t.tx.slice(0, 10)}…↗</a></td></tr>`).join("");
+  $("grid").innerHTML = `
+   ${s.lastError ? `<div class="banner warn full" style="margin:0">⚠ Last chain scan hit an RPC error: ${esc(s.lastError)}. Counts may lag until the next scan.</div>` : ""}
+   <div class="full kpis"><section class="card"><div class="cap">Attributed swaps</div><div class="kpi">${n0(s.txCount)}</div></section>
+   <section class="card"><div class="cap">Unique wallets</div><div class="kpi">${n0(s.uniqueWallets)}</div></section>
+   <section class="card"><div class="cap">Volume (USDC)</div><div class="kpi">$${n0(s.volumeUsd, 2)}</div></section></div>
+   <section class="card full"><h2>Transactions <a class="pill" href="${CHECKER}" target="_blank" rel="noopener">Builder Code checker ↗</a></h2>
+   ${rows ? `<table class="stack"><thead><tr><th>Time (local)</th><th>Token</th><th>Side</th><th class="r">USDC</th><th>Wallet</th><th>Tx</th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<div class="empty"><b>No attributed swaps yet.</b><span class="sub">The first swap made on Fair Swap will show here after the next chain scan. This page refreshes every 30 seconds.</span><a class="btn" href="/swap">Go to Fair Swap</a></div>`}</section>
+   <section class="card full"><h2>By pool</h2><table class="stack"><thead><tr><th>Token</th><th class="r">Swaps</th><th class="r">Wallets</th><th class="r">Volume (USDC)</th></tr></thead><tbody>${s.perPool.map(p => `<tr><td data-label="Token">${p.symbol}</td><td class="r n" data-label="Swaps">${n0(p.txCount)}</td><td class="r n" data-label="Wallets">${n0(p.wallets)}</td><td class="r n" data-label="Volume">$${n0(p.volumeUsd, 2)}</td></tr>`).join("")}</tbody></table></section>
+   <section class="card full"><details class="more" style="border:0;margin:0" id="howWrap"><summary>How this page counts · verify it yourself <span class="val">blocks ${n0(s.startBlock)} → ${n0(s.scannedThrough)} · ${n0(s.routerSwapsScanned)} router swaps checked</span></summary><div class="body sub">${method}
+   <p style="margin:8px 0 0">Suffix <code title="${esc(s.suffix)}">${esc((s.suffix || "").slice(0, 10))}…${esc((s.suffix || "").slice(-4))}</code> · updated ${s.updatedAt ? new Date(s.updatedAt).toLocaleTimeString() : "–"} · ${s.lastError ? "last scan had an RPC error" : "no RPC errors"}.</p></div></details></section>`;
+  if (howOpen) $("howWrap").open = true; $("howWrap").ontoggle = () => { howOpen = $("howWrap").open; };
+}
+let howOpen = false;
 load(); setInterval(load, 30000);
 </script>
 </body>
