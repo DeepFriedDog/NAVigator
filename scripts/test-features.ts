@@ -69,6 +69,8 @@ if (g5.kind === "paid") { const s = await g5.settle(); ok(!s.ok && s.error === "
   ok(t2 !== h.Authorization, "a fresh JWT per request (new nonce)");
   ok(!facilitatorHeaders({ ...cfg, facilitator: "https://x402.org/facilitator" }, "POST", "https://x402.org/facilitator/verify").Authorization, "CDP JWT is only sent to api.cdp.coinbase.com");
   ok(cdpKey("id", "not-a-key") === null && !JSON.stringify(paymentInfo(cfg)).includes(secret.slice(0, 12)), "bad secret => no key; payment info never contains the secret");
+  const half = x402Config({ X402_PAY_TO: PAY, CDP_API_KEY_ID: "test-key-id" });
+  ok(half.payTo === null && /incomplete/.test(String(paymentInfo(half).note)) && x402Config({ X402_PAY_TO: PAY }).payTo === null, "mainnet without facilitator credentials => payments stay off (no unsettleable 402)");
   ok(paymentInfo(cfg).status === "live" && paymentInfo(cfg).paidEndpoints?.[0] === "/api/x402/fair", "payments live, paid-only endpoint advertised");
   let seen: any = null; const mockCdp = async (url: string, init: any) => { seen = { url, auth: init.headers.Authorization }; return { ok: true, status: 200, json: async () => ({ isValid: false, invalidReason: "invalid_exact_evm_payload_signature" }) }; };
   const prc = await gate(cfg, {}, "u", true); const acc = prc.kind === "deny" ? unb64(prc.headers["PAYMENT-REQUIRED"]).accepts[0] : null;

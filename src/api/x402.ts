@@ -21,7 +21,7 @@ export const USDC: Record<string, { asset: `0x${string}`; name: string; version:
 };
 import { cdpJwt, cdpKey, type CdpKey } from "./cdp-auth.js";
 export const CDP_FACILITATOR = "https://api.cdp.coinbase.com/platform/v2/x402";
-export interface X402Cfg { payTo: `0x${string}` | null; network: string; amount: string; facilitator: string; headers: Record<string, string>; cdp: CdpKey | null; freePerMin: number; maxTimeoutSeconds: number }
+export interface X402Cfg { payTo: `0x${string}` | null; pending?: string; network: string; amount: string; facilitator: string; headers: Record<string, string>; cdp: CdpKey | null; freePerMin: number; maxTimeoutSeconds: number }
 
 export function x402Config(env: Record<string, string | undefined> = process.env): X402Cfg {
   const p = (env.X402_PAY_TO ?? "").trim();
@@ -32,6 +32,12 @@ export function x402Config(env: Record<string, string | undefined> = process.env
   const amount = /^\d+$/.test(env.X402_PRICE_ATOMIC ?? "") ? env.X402_PRICE_ATOMIC! : "1000";
   const cdp = cdpKey(env.CDP_API_KEY_ID?.trim(), env.CDP_API_KEY_SECRET);
   const facilitator = (env.X402_FACILITATOR_URL || (cdp ? CDP_FACILITATOR : "https://x402.org/facilitator")).replace(/\/$/, "");
+  // safety: the default x402.org facilitator is testnet-only, so on Base mainnet payments stay off until a CDP key
+  // (or an explicit facilitator URL) is configured, instead of advertising a 402 nobody could settle
+  if (payTo && network === "eip155:8453" && !cdp && !env.X402_FACILITATOR_URL) {
+    const pending = env.CDP_API_KEY_ID || env.CDP_API_KEY_SECRET ? "CDP API key is incomplete or not in a supported format" : "waiting for facilitator credentials (CDP API key)";
+    return { payTo: null, pending, network, amount, facilitator, headers, cdp, freePerMin: Number(env.X402_FREE_PER_MIN || 30), maxTimeoutSeconds: 60 };
+  }
   return { payTo, network, amount, facilitator, headers, cdp, freePerMin: Number(env.X402_FREE_PER_MIN || (payTo ? 10 : 30)), maxTimeoutSeconds: 60 };
 }
 
@@ -48,7 +54,7 @@ export const unb64 = <T = any>(s: string): T => JSON.parse(Buffer.from(s, "base6
 
 /** Public description of the payment state for docs / response bodies. */
 export function paymentInfo(c: X402Cfg) {
-  if (!c.payTo) return { status: "coming soon", x402: false, freeTier: `${c.freePerMin} calls per minute per IP`, note: "Pay-per-call over x402 (USDC on Base) switches on once the treasury address is configured." };
+  if (!c.payTo) return { status: "coming soon", x402: false, freeTier: `${c.freePerMin} calls per minute per IP`, note: c.pending ? `Pay-per-call over x402 (USDC on Base): treasury is set, ${c.pending}.` : "Pay-per-call over x402 (USDC on Base) switches on once the treasury address is configured." };
   return { status: "live", x402: true, version: 2, scheme: "exact", network: c.network, asset: USDC[c.network].asset, priceAtomic: c.amount, priceUsd: Number(c.amount) / 1e6, payTo: c.payTo, paidEndpoints: ["/api/x402/fair", "/api/x402/fair/{symbol}"], freePerMin: c.freePerMin, freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402` };
 }
 
