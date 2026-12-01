@@ -19,7 +19,9 @@ function loadDotEnv() {
 }
 loadDotEnv();
 
-export interface NameCfg { symbol: string; pool: `0x${string}`; hlCoin: string }
+/** lp = part of the LP strategy / paper sim (the original three); every name is quoted by Fair Swap, the fair-value API and alerts. token = Coinbase contract (checked against the Coinbase list and the pool at startup). */
+export interface NameCfg { symbol: string; pool: `0x${string}`; hlCoin: string; token?: `0x${string}`; lp?: boolean }
+export const lpNames = (cfg: Config) => cfg.names.filter((n) => n.lp !== false);
 export interface Config {
   chainId: number;
   rpcUrls: string[];

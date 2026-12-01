@@ -101,12 +101,16 @@ export async function readFeeds(client: PublicClient, mc3: `0x${string}`, feeds:
   });
 }
 
+/** Public Base RPCs cap eth_getLogs at 10 addresses per call (publicnode): query pools in groups of 10. */
+export const LOG_ADDR_MAX = 10;
+export function addrGroups<T>(xs: T[], n = LOG_ADDR_MAX): T[][] { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; }
+
 export async function swapLogs(client: PublicClient, pools: `0x${string}`[], fromBlock: bigint, toBlock: bigint, chunk = 5000): Promise<SwapLog[]> {
   if (toBlock < fromBlock) return [];
   const logs = [];
   for (let a = fromBlock; a <= toBlock; a += BigInt(chunk)) {
     const b = a + BigInt(chunk) - 1n < toBlock ? a + BigInt(chunk) - 1n : toBlock;
-    logs.push(...(await client.getLogs({ address: pools, event: SWAP_EVENT, fromBlock: a, toBlock: b })));
+    for (const g of addrGroups(pools)) logs.push(...(await client.getLogs({ address: g, event: SWAP_EVENT, fromBlock: a, toBlock: b })));
   }
   return logs.map((l) => ({
     pool: l.address, block: Number(l.blockNumber), tx: l.transactionHash!, logIndex: Number(l.logIndex),

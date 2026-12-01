@@ -22,17 +22,212 @@
     {
       "symbol": "NVDAc",
       "pool": "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC",
-      "hlCoin": "xyz:NVDA"
+      "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "hlCoin": "xyz:NVDA",
+      "lp": true
     },
     {
       "symbol": "GOOGLc",
       "pool": "0x16c70F04C3080a127486Cdf5a4C33c066bBF47C3",
-      "hlCoin": "xyz:GOOGL"
+      "token": "0xb2000000000000000000002D0BA3164cc74f58B7",
+      "hlCoin": "xyz:GOOGL",
+      "lp": true
     },
     {
       "symbol": "SPCXc",
       "pool": "0x880dB7Dda4407D99508574E680d067D1164B3cFE",
-      "hlCoin": "xyz:SPCX"
+      "token": "0xb2000000000000000000007b9fcbd005511aCBd5",
+      "hlCoin": "xyz:SPCX",
+      "lp": true
+    },
+    {
+      "symbol": "AMZNc",
+      "pool": "0x532e0F46d1e528507FC9454d5847C231f23bDDf6",
+      "token": "0xb200000000000000000000d9192b6B456483C2E8",
+      "hlCoin": "xyz:AMZN",
+      "lp": false
+    },
+    {
+      "symbol": "SNDKc",
+      "pool": "0x2836e062a3fe75943a7F4A552E2365b98E414E75",
+      "token": "0xb200000000000000000000397293Cb8cda9a10c5",
+      "hlCoin": "xyz:SNDK",
+      "lp": false
+    },
+    {
+      "symbol": "METAc",
+      "pool": "0xd072410fa13D242e1d53721Bcf7AF02e3455DC96",
+      "token": "0xb2000000000000000000008bC8786B856E61707C",
+      "hlCoin": "xyz:META",
+      "lp": false
+    },
+    {
+      "symbol": "ANTc",
+      "pool": "0x599C4225FE90214795a0be228D20d7680f8CED15",
+      "token": "0xb20000000000000000000016e38FD364d271Ba28",
+      "hlCoin": "xyz:ANT",
+      "lp": false
+    },
+    {
+      "symbol": "MUc",
+      "pool": "0x41e21950362B1014bC629252ecFFF8fcA5F1646C",
+      "token": "0xb200000000000000000000Fd2f87532B90095211",
+      "hlCoin": "xyz:MU",
+      "lp": false
+    },
+    {
+      "symbol": "MSTRc",
+      "pool": "0x66DCd42E6314B287110922AE36cB2a8bdEECc153",
+      "token": "0xb2000000000000000000004884b426556b92883d",
+      "hlCoin": "xyz:MSTR",
+      "lp": false
+    },
+    {
+      "symbol": "MSFTc",
+      "pool": "0x2740C0faAb738F6e346e545fDE02aEF9B1A01ee7",
+      "token": "0xB200000000000000000000Ab99cFa739E253872B",
+      "hlCoin": "xyz:MSFT",
+      "lp": false
+    },
+    {
+      "symbol": "TSLAc",
+      "pool": "0x7A33000372f3F028f074182CCb9d16cBEEfBF920",
+      "token": "0xb2000000000000000000001e800a7f5189430cD0",
+      "hlCoin": "xyz:TSLA",
+      "lp": false
+    },
+    {
+      "symbol": "PLTRc",
+      "pool": "0xA0473ceD0cd1bfB857e3E04B5FA4b6aF18C5e44d",
+      "token": "0xb2000000000000000000007d16372840dF4dAbbe",
+      "hlCoin": "xyz:PLTR",
+      "lp": false
+    },
+    {
+      "symbol": "AAPLc",
+      "pool": "0xF5FCB9CDAFcE67d50AfEf298F88E709d2B946BA6",
+      "token": "0xb200000000000000000000C2e324d24d7eEcd1fb",
+      "hlCoin": "xyz:AAPL",
+      "lp": false
+    },
+    {
+      "symbol": "AMDc",
+      "pool": "0x138Cb591C4A7D854D796E1906af8228d84CB7642",
+      "token": "0xB2000000000000000000000d8Ce462E99ee7A47B",
+      "hlCoin": "xyz:AMD",
+      "lp": false
+    },
+    {
+      "symbol": "TTWOc",
+      "pool": "0x18907cAE5a9c7b45F85c5d2e1F7508C27c134f83",
+      "token": "0xB200000000000000000000f720C26062Bc3067Da",
+      "hlCoin": "xyz:TTWO",
+      "lp": false
+    },
+    {
+      "symbol": "ORCLc",
+      "pool": "0x62B5452E80E50B047dcF6dd3Fb6a1D266C678eB5",
+      "token": "0xb200000000000000000000347AFbA223D7B6b63C",
+      "hlCoin": "xyz:ORCL",
+      "lp": false
+    },
+    {
+      "symbol": "NFLXc",
+      "pool": "0x67Ba8dBeDC6D7f93f0F5967Aa2420715f1edC756",
+      "token": "0xb20000000000000000000058B8c947e44011dFE6",
+      "hlCoin": "xyz:NFLX",
+      "lp": false
+    },
+    {
+      "symbol": "HOODc",
+      "pool": "0x25B45fF27bd03dAfa0C0bf458762FFD0911fA9de",
+      "token": "0xb2000000000000000000006F944897540579D3f2",
+      "hlCoin": "xyz:HOOD",
+      "lp": false
+    },
+    {
+      "symbol": "MRNAc",
+      "pool": "0x4ae3780242F43ef63C471Fb8c2E9D30ec5fd5821",
+      "token": "0xB200000000000000000000e215e9B76ecBA02468",
+      "hlCoin": "xyz:MRNA",
+      "lp": false
+    },
+    {
+      "symbol": "CRCLc",
+      "pool": "0x294666AD6a415E8C33Af801225c04079BB4f1133",
+      "token": "0xB20000000000000000000019f6E7C675b73C2e4D",
+      "hlCoin": "xyz:CRCL",
+      "lp": false
+    },
+    {
+      "symbol": "MRVLc",
+      "pool": "0x611ab290422d534D9595b01e648911fefA963137",
+      "token": "0xB200000000000000000000eC3c4c7395Cc609813",
+      "hlCoin": "xyz:MRVL",
+      "lp": false
+    },
+    {
+      "symbol": "AVGOc",
+      "pool": "0x086A1447D0851F0aeA9D09D6c547fEC8E97be413",
+      "token": "0xB200000000000000000000Fc737aeA6196aB5a4c",
+      "hlCoin": "xyz:AVGO",
+      "lp": false
+    },
+    {
+      "symbol": "INTCc",
+      "pool": "0x3D384288fA79B51De882B06B617aB7989CcAd4f3",
+      "token": "0xB2000000000000000000004AFF16039bA04bdFBc",
+      "hlCoin": "xyz:INTC",
+      "lp": false
+    },
+    {
+      "symbol": "LLYc",
+      "pool": "0x2b7ee4623ec6AfbC1e587b2668c0ED8F3ff44949",
+      "token": "0xB200000000000000000000f1a0F91e34892E4718",
+      "hlCoin": "xyz:LLY",
+      "lp": false
+    },
+    {
+      "symbol": "BEc",
+      "pool": "0xDe2BfE5409aD9e825cdB3562A06EDaFb9d753DFc",
+      "token": "0xb20000000000000000000016f9dfe862feBA122b",
+      "hlCoin": "xyz:BE",
+      "lp": false
+    },
+    {
+      "symbol": "LITEc",
+      "pool": "0x16B8228cD097865d8F5A534B95e42e17D84551b0",
+      "token": "0xB200000000000000000000eDA6C2c6F11E0F838f",
+      "hlCoin": "xyz:LITE",
+      "lp": false
+    },
+    {
+      "symbol": "AAOIc",
+      "pool": "0xfb35D41801893197b5A4d477D0Bf6737D2AD6106",
+      "token": "0xb200000000000000000000cf36D05963A3E2205c",
+      "hlCoin": "xyz:AAOI",
+      "lp": false
+    },
+    {
+      "symbol": "WDCc",
+      "pool": "0x8468bFD8A3c5bB04C44dabF3329D7902F340B12b",
+      "token": "0xb2000000000000000000008fde21a1F5c69FeC0b",
+      "hlCoin": "xyz:WDC",
+      "lp": false
+    },
+    {
+      "symbol": "CRWVc",
+      "pool": "0x4D942B4239e0894E5a80ca2b3944e3467F4Ee464",
+      "token": "0xB200000000000000000000F111184A74720787E6",
+      "hlCoin": "xyz:CRWV",
+      "lp": false
+    },
+    {
+      "symbol": "GMEc",
+      "pool": "0xe1199A8B3cC490e2538AdBD24c4853f78Cbcaa07",
+      "token": "0xb2000000000000000000007790ed6E48e06eD935",
+      "hlCoin": "xyz:GME",
+      "lp": false
     }
   ],
   "recorder": {

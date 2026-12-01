@@ -8,7 +8,7 @@ import path from "node:path";
 import { Attribution } from "ox/erc8021";
 import type { PublicClient } from "viem";
 import type { Config } from "../config.js";
-import { SWAP_EVENT } from "../data/aerodrome.js";
+import { SWAP_EVENT, addrGroups } from "../data/aerodrome.js";
 import { readJson, writeJsonAtomic } from "../util.js";
 
 export interface AttributedTx { tx: string; block: number; ts: number | null; symbol: string; pool: string; wallet: string; side: "buy" | "sell"; usd: number; from: string; via: "suffix" | "embedded" }
@@ -36,7 +36,8 @@ export class AttributionStats {
       while (BigInt(this.cache.lastBlock) < head) {
         const a = BigInt(this.cache.lastBlock + 1);
         const b = a + BigInt(this.cfg.stats.chunkBlocks) - 1n < head ? a + BigInt(this.cfg.stats.chunkBlocks) - 1n : head;
-        const logs = await this.client.getLogs({ address: pools, event: SWAP_EVENT, args: { sender: this.cfg.swap.router }, fromBlock: a, toBlock: b });
+        const logs = [];
+        for (const g of addrGroups(pools)) logs.push(...(await this.client.getLogs({ address: g, event: SWAP_EVENT, args: { sender: this.cfg.swap.router }, fromBlock: a, toBlock: b })));
         const seen = new Set(this.cache.txs.map((t) => t.tx));
         for (const l of logs) {
           const h = l.transactionHash!; if (seen.has(h)) continue;

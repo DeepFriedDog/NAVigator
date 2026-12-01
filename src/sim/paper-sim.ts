@@ -17,7 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { DATA_DIR, loadConfig, strategySource } from "../config.js";
+import { DATA_DIR, loadConfig, lpNames, strategySource } from "../config.js";
 import { amountsForLiquidity, liquidityForCapital, liqRawToHuman, tickToHuman, type PoolMeta } from "../engine/clmath.js";
 import { proposeRange } from "../engine/quoting.js";
 import { writeJsonAtomic, round } from "../util.js";
@@ -152,7 +152,7 @@ function bootstrapP(hourly: number[], iters: number) {
   return pos / iters;
 }
 
-const symbols = cfg.names.map((n) => n.symbol).filter((s) => !only || s === only);
+const symbols = lpNames(cfg).map((n) => n.symbol).filter((s) => !only || s === only);
 const results = symbols.map((sym) => {
   const base = simulate(sym, 1), stress = simulate(sym, S.costStressMultiplier);
   const r = { ...base, pTotalPos: bootstrapP(base.hourly, S.bootstrapIters), stressTotal: stress.total, stressPTotalPos: bootstrapP(stress.hourly, S.bootstrapIters) };

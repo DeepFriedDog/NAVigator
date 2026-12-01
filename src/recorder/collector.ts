@@ -19,6 +19,9 @@ export class Collector {
   metas: Record<string, PoolMeta> = {};
   vols: Record<string, number> = {};
   lastCb = 0; lastVol = 0;
+  /** names left out of snapshots (ambiguous token, pool mismatch, read failure) and why */
+  skip: Record<string, string> = {};
+  private active() { return this.cfg.names.filter((n) => this.metas[n.symbol] && this.tokens[n.symbol]); }
   constructor(private cfg: Config) {
     this.client = makeClient(cfg.rpcUrls);
     this.hl = new HyperliquidClient(cfg.hyperliquid.info, cfg.hyperliquid.dex);
@@ -34,12 +37,14 @@ export class Collector {
     for (const n of this.cfg.names) {
       if (!this.metas[n.symbol]) {
         const t = this.tokens[n.symbol];
-        if (!t) throw new Error(`${n.symbol} not in Coinbase tokenized-stocks list`);
-        this.metas[n.symbol] = await poolMeta(this.client, n.pool, t.contract_address);
+        if (!t) { this.skip[n.symbol] = "not in Coinbase tokenized-stocks list"; continue; }
+        if (n.token && n.token.toLowerCase() !== t.contract_address.toLowerCase()) { this.skip[n.symbol] = `config token ${n.token} != Coinbase ${t.contract_address}`; continue; }
+        try { this.metas[n.symbol] = await poolMeta(this.client, n.pool, t.contract_address); delete this.skip[n.symbol]; }
+        catch (e: any) { this.skip[n.symbol] = String(e?.shortMessage ?? e?.message ?? e).slice(0, 160); }
       }
     }
     if (nowMs - this.lastVol > this.cfg.recorder.volRefreshSeconds * 1000) {
-      for (const n of this.cfg.names) {
+      for (const n of this.active()) {
         const v = await this.hl.annualVol(n.hlCoin).catch(() => null);
         if (v) this.vols[n.hlCoin] = v;
       }
@@ -54,24 +59,28 @@ export class Collector {
     const block = await this.client.getBlockNumber();
     const session = usFeedSession(new Date(nowMs), this.cfg.usMarketHolidays);
     const marketOpen = session === "regular";
-    const pools = this.cfg.names.map((n) => n.pool);
+    const act = this.active();
+    if (!act.length) throw new Error("no names could be loaded: " + JSON.stringify(this.skip).slice(0, 200));
+    const pools = act.map((n) => n.pool);
     const start = fromBlock === null ? Number(block) - Math.ceil(this.cfg.recorder.pollSeconds / this.cfg.recorder.blockTimeSec) : Math.max(fromBlock, Number(block) - this.cfg.recorder.maxLogBlockRange);
     const gapBlocks = fromBlock !== null && fromBlock < Number(block) - this.cfg.recorder.maxLogBlockRange ? Number(block) - this.cfg.recorder.maxLogBlockRange - fromBlock : 0;
 
-    const feedAddrs = this.cfg.names.map((n) => this.feeds[this.tokens[n.symbol].contract_address.toLowerCase()]).filter(Boolean) as `0x${string}`[];
+    const feedAddrs = act.map((n) => this.feeds[this.tokens[n.symbol].contract_address.toLowerCase()]).filter(Boolean) as `0x${string}`[];
     const [ctxs, books, states, feedRows, swaps] = await Promise.all([
       this.hl.assetCtxs(),
-      Promise.all(this.cfg.names.map((n) => this.hl.book(n.hlCoin))),
-      Promise.all(this.cfg.names.map((n) => poolState(this.client, this.cfg.multicall3, n.pool, this.metas[n.symbol], this.cfg.recorder.tickWordsEachSide, block))),
+      Promise.all(act.map((n) => this.hl.book(n.hlCoin))),
+      Promise.allSettled(act.map((n) => poolState(this.client, this.cfg.multicall3, n.pool, this.metas[n.symbol], this.cfg.recorder.tickWordsEachSide, block))),
       readFeeds(this.client, this.cfg.multicall3, feedAddrs, block),
       swapLogs(this.client, pools, BigInt(start), block, this.cfg.recorder.logChunkBlocks),
     ]);
     const feedBy: Record<string, { answer: number | null; updatedAt: number | null }> = {};
     feedRows.forEach((f) => (feedBy[f.feed.toLowerCase()] = f));
 
-    const names = this.cfg.names.map((n: NameCfg, i) => {
+    const names = act.flatMap((n: NameCfg, i) => {
+      const r = states[i];
+      if (r.status === "rejected") return [];
+      const st = r.value;
       const t = this.tokens[n.symbol];
-      const st = states[i];
       const meta = { ...this.metas[n.symbol], feePips: st.feePips };
       const hl = ctxs[n.hlCoin];
       const book: HlBook | null = books[i];
@@ -88,8 +97,8 @@ export class Collector {
       const exampleStock = quote.status === "QUOTE" && fv.fair ? (this.cfg.quoting.capitalUsd * (quote.stockShareAtMid ?? 0)) / dexMid : 0;
       const hedge = hl ? planHedge(this.cfg, exampleStock, t.multiplier, hl.markPx, hl.szDecimals, 0, hl.funding) : null;
       const poolSwaps = swaps.filter((s) => s.pool.toLowerCase() === n.pool.toLowerCase());
-      return {
-        symbol: n.symbol, token: t.contract_address, pool: n.pool, hlCoin: n.hlCoin, multiplier: t.multiplier, paused,
+      return [{
+        symbol: n.symbol, lp: n.lp !== false, token: t.contract_address, pool: n.pool, hlCoin: n.hlCoin, multiplier: t.multiplier, paused,
         poolMeta: { feePips: meta.feePips, unstakedFeePips: meta.unstakedFeePips ?? null, tickSpacing: meta.tickSpacing, stockIsToken1: meta.stockIsToken1, dec0: meta.dec0, dec1: meta.dec1, token0: meta.token0, token1: meta.token1, factory: meta.factory ?? null },
         pool_state: { sqrtPriceX96: st.sqrtPriceX96.toString(), tick: st.tick, liquidity: st.liquidity.toString(), liquidityHuman: round(liqRawToHuman(Number(st.liquidity), meta), 2), initializedTicksRead: st.ticks.length },
         dexMid: round(dexMid, 4), exec,
@@ -99,7 +108,7 @@ export class Collector {
         fair: { price: fv.fair !== null ? round(fv.fair, 4) : null, source: fv.source, hlPerShare: fv.hlPerShare, hlFair: fv.hlFair !== null ? round(fv.hlFair, 4) : null, navVsHlBps: fv.navVsHlBps !== null ? round(fv.navVsHlBps, 2) : null, dexVsFairBps: fv.fair ? round(((dexMid - fv.fair) / fv.fair) * 1e4, 2) : null, flags: fv.flags },
         quote, hedgeExample: hedge,
         swaps: poolSwaps,
-      };
+      }];
     });
     return { ts: new Date(nowMs).toISOString(), tsMs: nowMs, block: Number(block), fromBlock: start, toBlock: Number(block), gapBlocks, marketOpen, session, sessionLabel: SESSION_LABEL[session], names };
   }
