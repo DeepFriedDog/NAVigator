@@ -1,12 +1,13 @@
 # NAVigator API reference
 
-Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key.
+Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key. `/api/fair` is free for 10 calls per minute per IP, then 402.
 
 | Route | What |
 |---|---|
 | `GET /api/fair` | Every supported stock: `symbol, fair, poolPrice, gapBps, fairSource, swapUrl` |
 | `GET /api/fair/{symbol}` | One stock, full record (below). `symbol` = `NVDAc`, `NVDA` or the token address |
-| `GET /api/x402` | Payment status (`coming soon` or `live`, price, network, payTo) |
+| `GET /api/x402/fair/{symbol}`, `GET /api/x402/fair` | Same data, paid: $0.001 USDC on Base per call over x402 (always 402 until paid) |
+| `GET /api/x402` | Payment status (`live`, price, network, payTo, facilitator health) |
 | `POST /mcp` | MCP server (JSON-RPC 2.0, Streamable HTTP, stateless) |
 | `GET /alerts/feed.xml?symbol=NVDAc&bps=30` | Atom feed of below-fair alerts (`symbol=*` for any stock) |
 | `POST /api/alerts` `{"symbol":"NVDAc","bps":30}` | Create a private alert feed; returns `feed` URL |
@@ -28,13 +29,13 @@ Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key.
   "swapUrl": "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy",
   "sources": [ { "name": "Hyperliquid HIP-3 (trade.xyz)", "url": "..." }, "..." ],
   "partners": { "proofOfStock": { "listed": true, "via": "via Proof of Stock" }, "keldrin": { "status": "all_checks_passed", "via": "via keldrin" } },
-  "payments": { "status": "coming soon" }
+  "payments": { "status": "live", "priceUsd": 0.001, "network": "eip155:8453" }
 }
 ```
 
-## x402 (when live)
+## x402 (live, Base mainnet, CDP facilitator)
 
-1. `GET /api/fair/NVDAc` over the free tier → `402` with header `PAYMENT-REQUIRED: base64({x402Version:2, accepts:[{scheme:"exact", network:"eip155:8453", amount:"1000", asset:USDC, payTo, maxTimeoutSeconds:60, extra:{name:"USD Coin",version:"2"}}]})`
+1. `GET /api/x402/fair/NVDAc` (or `/api/fair/NVDAc` over the free tier) → `402` with header `PAYMENT-REQUIRED: base64({x402Version:2, accepts:[{scheme:"exact", network:"eip155:8453", amount:"1000", asset:USDC, payTo, maxTimeoutSeconds:60, extra:{name:"USD Coin",version:"2"}}]})`
 2. Sign an EIP-3009 `transferWithAuthorization` for that amount to `payTo`, retry with `PAYMENT-SIGNATURE: base64(PaymentPayload)`.
 3. `200` with `PAYMENT-RESPONSE: base64({success, transaction, network, payer})`.
 

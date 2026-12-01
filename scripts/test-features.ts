@@ -4,7 +4,9 @@
  * x402.org TESTNET facilitator (Base Sepolia) to check the /verify round trip rejects it.
  *   npx tsx scripts/test-features.ts [--live-facilitator]
  */
-import { b64, gate, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
+import { b64, CDP_FACILITATOR, facilitatorHeaders, gate, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
+import { cdpJwt, cdpKey } from "../src/api/cdp-auth.js";
+import { generateKeyPairSync, verify as edVerify } from "node:crypto";
 import { fairPayload, findName } from "../src/api/fair.js";
 import { handleMcp } from "../src/api/mcp.js";
 import { events } from "../src/alerts/alerts.js";
@@ -51,6 +53,29 @@ const g4 = await gate(on, { "payment-signature": "not-base64-json" }, "u", false
 ok(g4.kind === "deny" && g4.status === 402, "garbage header => 402");
 const g5 = await gate(on, { "payment-signature": b64(fake) }, "u", false, mock(true, false) as any);
 if (g5.kind === "paid") { const s = await g5.settle(); ok(!s.ok && s.error === "insufficient_funds", "failed settlement => not served"); }
+
+// CDP facilitator auth (throwaway Ed25519 key generated here, never a real one)
+{
+  const kp = generateKeyPairSync("ed25519"); const jwk: any = kp.privateKey.export({ format: "jwk" });
+  const secret = Buffer.concat([Buffer.from(jwk.d, "base64url"), Buffer.from(jwk.x, "base64url")]).toString("base64");
+  const cfg = x402Config({ X402_PAY_TO: PAY, CDP_API_KEY_ID: "test-key-id", CDP_API_KEY_SECRET: secret });
+  ok(cfg.facilitator === CDP_FACILITATOR && cfg.network === "eip155:8453" && cfg.cdp?.alg === "EdDSA", "CDP key set => CDP facilitator, Base mainnet, Ed25519 key");
+  const h = facilitatorHeaders(cfg, "POST", `${CDP_FACILITATOR}/verify`);
+  const [hd, pl, sg] = h.Authorization.replace("Bearer ", "").split(".");
+  const head = JSON.parse(Buffer.from(hd, "base64url").toString()), claims = JSON.parse(Buffer.from(pl, "base64url").toString());
+  ok(head.alg === "EdDSA" && head.kid === "test-key-id" && /^[0-9a-f]{32}$/.test(head.nonce) && claims.iss === "cdp" && claims.sub === "test-key-id" && claims.uris[0] === "POST api.cdp.coinbase.com/platform/v2/x402/verify" && claims.exp - claims.nbf === 120, "CDP JWT: header kid/nonce, claims iss/sub/uris, 120 s");
+  ok(edVerify(null, Buffer.from(`${hd}.${pl}`), kp.publicKey, Buffer.from(sg, "base64url")), "CDP JWT signature verifies with the key's public half");
+  const t2 = facilitatorHeaders(cfg, "POST", `${CDP_FACILITATOR}/verify`).Authorization;
+  ok(t2 !== h.Authorization, "a fresh JWT per request (new nonce)");
+  ok(!facilitatorHeaders({ ...cfg, facilitator: "https://x402.org/facilitator" }, "POST", "https://x402.org/facilitator/verify").Authorization, "CDP JWT is only sent to api.cdp.coinbase.com");
+  ok(cdpKey("id", "not-a-key") === null && !JSON.stringify(paymentInfo(cfg)).includes(secret.slice(0, 12)), "bad secret => no key; payment info never contains the secret");
+  ok(paymentInfo(cfg).status === "live" && paymentInfo(cfg).paidEndpoints?.[0] === "/api/x402/fair", "payments live, paid-only endpoint advertised");
+  let seen: any = null; const mockCdp = async (url: string, init: any) => { seen = { url, auth: init.headers.Authorization }; return { ok: true, status: 200, json: async () => ({ isValid: false, invalidReason: "invalid_exact_evm_payload_signature" }) }; };
+  const prc = await gate(cfg, {}, "u", true); const acc = prc.kind === "deny" ? unb64(prc.headers["PAYMENT-REQUIRED"]).accepts[0] : null;
+  ok(acc?.network === "eip155:8453" && acc.asset === "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" && acc.amount === "1000" && acc.extra.name === "USD Coin", "mainnet 402: Base USDC, 1000 atomic, EIP-712 name 'USD Coin'");
+  await gate(cfg, { "payment-signature": b64({ ...fake, accepted: acc }) }, "u", false, mockCdp as any);
+  ok(seen?.url === `${CDP_FACILITATOR}/verify` && /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(seen.auth), "verify goes to CDP /verify with a Bearer JWT");
+}
 
 if (process.argv.includes("--live-facilitator")) {
   const live = await gate({ ...on, facilitator: "https://x402.org/facilitator" }, { "payment-signature": b64(fake) }, "https://navigator-stocks.up.railway.app/api/fair/NVDAc", false);

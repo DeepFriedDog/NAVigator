@@ -9,15 +9,19 @@
  *   X402_PAY_TO           treasury address that receives USDC. UNSET => payments off ("coming soon"): free, rate-limited tier only.
  *   X402_NETWORK          CAIP-2 network, default eip155:8453 (Base). Use eip155:84532 (Base Sepolia) for tests.
  *   X402_PRICE_ATOMIC     price per call in USDC atomic units (6 dp), default 1000 = $0.001.
- *   X402_FACILITATOR_URL  default https://x402.org/facilitator (testnet only); Base mainnet needs a mainnet facilitator.
- *   X402_FACILITATOR_HEADERS  JSON object of extra headers for the facilitator (e.g. an auth header). Never logged.
+ *   CDP_API_KEY_ID + CDP_API_KEY_SECRET  Coinbase CDP API key => the official CDP facilitator
+ *                         (https://api.cdp.coinbase.com/platform/v2/x402, Base mainnet), with a fresh 120 s JWT per request (cdp-auth.ts).
+ *   X402_FACILITATOR_URL  override; default is CDP when a CDP key is set, else https://x402.org/facilitator (testnet only).
+ *   X402_FACILITATOR_HEADERS  JSON object of extra static headers for another facilitator. Never logged.
  *   X402_FREE_PER_MIN     free calls per IP per minute before payment is asked (default 10 when paid, 30 when payments are off).
  */
 export const USDC: Record<string, { asset: `0x${string}`; name: string; version: string }> = {
   "eip155:8453": { asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", name: "USD Coin", version: "2" },
   "eip155:84532": { asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", name: "USDC", version: "2" },
 };
-export interface X402Cfg { payTo: `0x${string}` | null; network: string; amount: string; facilitator: string; headers: Record<string, string>; freePerMin: number; maxTimeoutSeconds: number }
+import { cdpJwt, cdpKey, type CdpKey } from "./cdp-auth.js";
+export const CDP_FACILITATOR = "https://api.cdp.coinbase.com/platform/v2/x402";
+export interface X402Cfg { payTo: `0x${string}` | null; network: string; amount: string; facilitator: string; headers: Record<string, string>; cdp: CdpKey | null; freePerMin: number; maxTimeoutSeconds: number }
 
 export function x402Config(env: Record<string, string | undefined> = process.env): X402Cfg {
   const p = (env.X402_PAY_TO ?? "").trim();
@@ -26,7 +30,9 @@ export function x402Config(env: Record<string, string | undefined> = process.env
   let headers: Record<string, string> = {};
   try { headers = env.X402_FACILITATOR_HEADERS ? JSON.parse(env.X402_FACILITATOR_HEADERS) : {}; } catch { headers = {}; }
   const amount = /^\d+$/.test(env.X402_PRICE_ATOMIC ?? "") ? env.X402_PRICE_ATOMIC! : "1000";
-  return { payTo, network, amount, facilitator: (env.X402_FACILITATOR_URL || "https://x402.org/facilitator").replace(/\/$/, ""), headers, freePerMin: Number(env.X402_FREE_PER_MIN || (payTo ? 10 : 30)), maxTimeoutSeconds: 60 };
+  const cdp = cdpKey(env.CDP_API_KEY_ID?.trim(), env.CDP_API_KEY_SECRET);
+  const facilitator = (env.X402_FACILITATOR_URL || (cdp ? CDP_FACILITATOR : "https://x402.org/facilitator")).replace(/\/$/, "");
+  return { payTo, network, amount, facilitator, headers, cdp, freePerMin: Number(env.X402_FREE_PER_MIN || (payTo ? 10 : 30)), maxTimeoutSeconds: 60 };
 }
 
 export function requirements(c: X402Cfg) {
@@ -43,16 +49,36 @@ export const unb64 = <T = any>(s: string): T => JSON.parse(Buffer.from(s, "base6
 /** Public description of the payment state for docs / response bodies. */
 export function paymentInfo(c: X402Cfg) {
   if (!c.payTo) return { status: "coming soon", x402: false, freeTier: `${c.freePerMin} calls per minute per IP`, note: "Pay-per-call over x402 (USDC on Base) switches on once the treasury address is configured." };
-  return { status: "live", x402: true, version: 2, scheme: "exact", network: c.network, asset: USDC[c.network].asset, priceAtomic: c.amount, priceUsd: Number(c.amount) / 1e6, payTo: c.payTo, freeTier: `${c.freePerMin} calls per minute per IP, then 402` };
+  return { status: "live", x402: true, version: 2, scheme: "exact", network: c.network, asset: USDC[c.network].asset, priceAtomic: c.amount, priceUsd: Number(c.amount) / 1e6, payTo: c.payTo, paidEndpoints: ["/api/x402/fair", "/api/x402/fair/{symbol}"], freePerMin: c.freePerMin, freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402` };
 }
 
 function sameReq(a: any, r: any) {
   return a && a.scheme === r.scheme && a.network === r.network && String(a.amount) === r.amount && String(a.asset).toLowerCase() === r.asset.toLowerCase() && String(a.payTo).toLowerCase() === r.payTo.toLowerCase();
 }
 
+/** Headers for one facilitator call: static headers, plus a fresh CDP JWT when the facilitator is CDP. */
+export function facilitatorHeaders(c: X402Cfg, method: string, url: string): Record<string, string> {
+  const h = { ...c.headers };
+  if (c.cdp && url.startsWith("https://api.cdp.coinbase.com/")) h.Authorization = `Bearer ${cdpJwt(c.cdp, method, url)}`;
+  return h;
+}
+export interface FacilitatorStatus { ok: boolean; status: number | null; supportsNetwork: boolean; auth: "cdp-jwt" | "headers" | "none"; checkedAt: string; error?: string }
+/** GET {facilitator}/supported (authenticated) and confirm it lists x402 v2 "exact" on our network. */
+export async function checkFacilitator(c: X402Cfg, f: typeof fetch = fetch): Promise<FacilitatorStatus> {
+  const url = `${c.facilitator}/supported`;
+  const auth = c.cdp && url.startsWith("https://api.cdp.coinbase.com/") ? "cdp-jwt" : Object.keys(c.headers).length ? "headers" : "none";
+  try {
+    const r = await f(url, { headers: facilitatorHeaders(c, "GET", url), signal: AbortSignal.timeout(15_000) });
+    const j: any = await r.json().catch(() => ({}));
+    const supportsNetwork = Array.isArray(j?.kinds) && j.kinds.some((k: any) => k.x402Version === 2 && k.scheme === "exact" && k.network === c.network);
+    return { ok: r.ok && supportsNetwork, status: r.status, supportsNetwork, auth, checkedAt: new Date().toISOString(), ...(r.ok ? {} : { error: `HTTP ${r.status}` }) };
+  } catch (e: any) { return { ok: false, status: null, supportsNetwork: false, auth, checkedAt: new Date().toISOString(), error: String(e?.message ?? e).slice(0, 80) }; }
+}
+
 type FetchLike = (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 async function facil(c: X402Cfg, path: "verify" | "settle", paymentPayload: any, paymentRequirements: any, f: FetchLike) {
-  const r = await f(`${c.facilitator}/${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...c.headers }, body: JSON.stringify({ x402Version: 2, paymentPayload, paymentRequirements }), signal: AbortSignal.timeout(20_000) });
+  const url = `${c.facilitator}/${path}`;
+  const r = await f(url, { method: "POST", headers: { "Content-Type": "application/json", ...facilitatorHeaders(c, "POST", url) }, body: JSON.stringify({ x402Version: 2, paymentPayload, paymentRequirements }), signal: AbortSignal.timeout(20_000) });
   const j = await r.json().catch(() => ({}));
   return j;
 }

@@ -46,7 +46,7 @@ const O = location.origin;
   fetch("/api/x402").then(r => r.json()).then(x => {
     const p = x.payments; const live = p.status === "live";
     $("payPill").textContent = live ? "x402 live" : "x402 coming soon"; $("payPill").className = live ? "pill ok" : "pill warn";
-    $("payTxt").innerHTML = live ? `Free for ${esc(p.freeTier.split(",")[0])}. After that, $${fmt(p.priceUsd, 3)} USDC per call on Base over <a href="https://github.com/x402-foundation/x402" target="_blank" rel="noopener">x402</a>: the API answers 402 with a <code>PAYMENT-REQUIRED</code> header, your agent signs and retries with <code>PAYMENT-SIGNATURE</code>.`
+    $("payTxt").innerHTML = live ? `Pay-per-call is live: <code>GET /api/x402/fair/{symbol}</code> costs $${fmt(p.priceUsd, 3)} USDC per call on Base over <a href="https://github.com/x402-foundation/x402" target="_blank" rel="noopener">x402</a>, settled by the Coinbase CDP facilitator. It answers 402 with a <code>PAYMENT-REQUIRED</code> header; your agent signs and retries with <code>PAYMENT-SIGNATURE</code>. <code>/api/fair</code> stays free for ${esc(String(p.freePerMin ?? 10))} calls per minute per IP, then asks for the same payment.`
       : `Free for now, ${esc(p.freeTier)}. Pay-per-call over <a href="https://github.com/x402-foundation/x402" target="_blank" rel="noopener">x402</a> (USDC on Base) is built and switches on once the treasury address is set.`;
   }).catch(() => { });
   try {

@@ -19,7 +19,7 @@ import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, leg
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
 import { fairPayload, findName, gapRow } from "../api/fair.js";
-import { b64, gate, paymentInfo, x402Config } from "../api/x402.js";
+import { b64, checkFacilitator, gate, paymentInfo, x402Config, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcp, TOOLS } from "../api/mcp.js";
 import { AlertStore, atom, events as alertEvents } from "../alerts/alerts.js";
 import { PartnerBadges } from "../partners/badges.js";
@@ -40,6 +40,9 @@ const stats = CODE && SUFFIX ? new AttributionStats(cfg, rpc, CODE, SUFFIX, PERS
 if (stats && process.env.STATS_SCAN !== "0") { const loop = async () => { await stats.sync(); setTimeout(loop, cfg.stats.pollSeconds * 1000); }; loop(); }
 
 const X402 = x402Config();
+// facilitator health (authenticated GET /supported), refreshed every 30 min while payments are on; status only, never credentials
+let facStatus: FacilitatorStatus | null = null;
+if (X402.payTo) { const chk = () => checkFacilitator(X402).then((st) => { facStatus = st; }).catch(() => {}); chk(); setInterval(chk, 30 * 60_000).unref(); }
 const alerts = new AlertStore(PERSIST_DIR);
 const partners = new PartnerBadges(PERSIST_DIR, () => (current().snap?.names ?? []).map((n: any) => ({ symbol: n.symbol, token: n.token })));
 if (process.env.PARTNERS !== "0") partners.start();
@@ -179,14 +182,18 @@ http.createServer(async (req, res) => {
   if (req.method === "OPTIONS" && (url.pathname.startsWith("/api/") || url.pathname === "/mcp")) return sendX(res, 204, "");
   const ip = clientIp(req) ?? "?";
   // 1. Fair-value API (x402 pay-per-call; free rate-limited tier while no treasury address is configured)
-  if (url.pathname === "/api/fair" || url.pathname.startsWith("/api/fair/")) {
+  // /api/x402/fair[/symbol] = the same data, paid-only (every call answers 402 until it carries a valid x402 payment)
+  const paidOnly = url.pathname === "/api/x402/fair" || url.pathname.startsWith("/api/x402/fair/");
+  if (url.pathname === "/api/fair" || url.pathname.startsWith("/api/fair/") || paidOnly) {
+    if (paidOnly && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
     const snap = liveSnap();
     if (!snap) return sendX(res, 503, JSON.stringify({ error: "live fair value not ready yet; try again in a few seconds", payments: paymentInfo(X402) }));
-    const sym = decodeURIComponent(url.pathname.slice("/api/fair/".length) || "");
+    const prefix = paidOnly ? "/api/x402/fair/" : "/api/fair/";
+    const sym = decodeURIComponent(url.pathname.slice(prefix.length) || "");
     const n = sym ? findName(snap, sym) : null;
     if (sym && !n) return sendX(res, 404, JSON.stringify({ error: "unknown symbol", supported: snap.names.map((x: any) => x.symbol) }));
     const resourceUrl = origin(req) + url.pathname;
-    const g = await gate(X402, req.headers, resourceUrl, over("fair:" + ip, X402.freePerMin));
+    const g = await gate(X402, req.headers, resourceUrl, paidOnly || over("fair:" + ip, X402.freePerMin));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     const body = n ? { ...fairPayload(snap, n, { origin: origin(req), corporate: corporateOf(n) }), partners: badgesOf(n), payments: paymentInfo(X402) }
       : { timestamp: snap.ts, block: snap.block, session: snap.session, count: snap.names.length, stocks: snap.names.map((x: any) => gapRow(x, origin(req))), payments: paymentInfo(X402) };
@@ -197,7 +204,7 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
-  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? X402.facilitator : null, endpoints: ["/api/fair", "/api/fair/{symbol}"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)"] : ["/api/fair", "/api/fair/{symbol}"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
   // 3. MCP server for agents (Bankr, Claude, any MCP client)
   if (url.pathname === "/mcp") {
     if (req.method === "GET") return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless)" }), { Allow: "POST" });

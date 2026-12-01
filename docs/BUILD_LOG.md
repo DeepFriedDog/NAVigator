@@ -28,3 +28,4 @@
 - Below-fair alerts as private Atom feeds; partner badges via Proof of Stock and keldrin, plus a dividend warning (NVDA $0.25 record Dec 2, multiplier change expected Dec 23, ~16 bps).
 - Best-fills leaderboard from chain data. First entry: the first real Fair Swap, 0xbc319f… (5 USDC -> NVDAc), filled better than fair.
 - Fair Swap now quotes 30 Coinbase stocks (every one with a HIP-3 perp and an Aerodrome pool with >= $50k a side). Found that public RPCs cap eth_getLogs at 10 addresses, so log scans now go in groups of 10; a pool that fails to load is skipped instead of failing the snapshot.
+- x402 live on Base mainnet: CDP facilitator with per-request Ed25519 JWT (no SDK), paid-only /api/x402/fair[/symbol] at $0.001 USDC, facilitator health in /api/x402; auth checked with GET /supported (200, lists eip155:8453 exact v2) and a dry /verify (unsigned payload rejected with invalid_exact_evm_payload_signature).

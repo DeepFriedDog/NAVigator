@@ -64,8 +64,10 @@ Tools: `get_gap` (one symbol, or every stock sorted cheapest first), `get_fair_v
 
 ## Limits and payment
 
-Free tier: 30 calls per minute per IP. When pay-per-call is switched on, calls over the free tier answer **HTTP 402**
-with an x402 v2 `PAYMENT-REQUIRED` header (exact scheme, USDC on Base, $0.001). A Bankr agent can pay it with its x402
-support; retry with the `PAYMENT-SIGNATURE` header. See `references/api.md` for the full response.
+x402 pay-per-call is **live**: `GET https://navigator-stocks.up.railway.app/api/x402/fair/{symbol}` (or `/api/x402/fair`
+for every stock) costs **$0.001 USDC on Base** per call. It answers **HTTP 402** with an x402 v2 `PAYMENT-REQUIRED` header
+(exact scheme, USDC on Base mainnet, settled by the Coinbase CDP facilitator). A Bankr agent can pay it with its x402
+support; retry with the `PAYMENT-SIGNATURE` header. `/api/fair` stays free for 10 calls per minute per IP, then asks for
+the same payment. See `references/api.md` for the full response.
 
 Not investment advice. Prices move between the quote and the swap.
