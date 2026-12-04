@@ -6,6 +6,11 @@
  */
 import { b64, CDP_FACILITATOR, facilitatorHeaders, gate, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
 import { cdpJwt, cdpKey } from "../src/api/cdp-auth.js";
+import { exitPnl, hip3TakerBps, netEdge, walk } from "../src/paper/costs.js";
+import { PaperEngine, netEvents, paperParams } from "../src/paper/engine.js";
+import os from "node:os";
+import fsx from "node:fs";
+import pathx from "node:path";
 import { generateKeyPairSync, verify as edVerify } from "node:crypto";
 import { fairPayload, findName } from "../src/api/fair.js";
 import { handleMcp } from "../src/api/mcp.js";
@@ -116,4 +121,57 @@ ok(score("buy", 157.0, 157.05) > 0 && score("sell", 157.0, 157.05) < 0, "fill sc
 ok(Math.abs(score("buy", 156.98, 157.03) - 3.2) < 0.05, "fill score in bps");
 ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", "wallets truncated");
 
+
+// ---------- net edge + paper trading (no real money) ----------
+{
+  const w = walk([{ px: 100, sz: 1 }, { px: 99, sz: 2 }], 2);
+  ok(w.complete && Math.abs(w.avgPx - 99.5) < 1e-9 && !walk([{ px: 1, sz: 1 }], 2).complete, "book walk: average over levels, flags a thin book");
+  ok(Math.abs(hip3TakerBps(1, true) - 0.9) < 1e-9 && Math.abs(hip3TakerBps(1, false) - 9) < 1e-9, "HIP-3 taker fee: 0.9 bps in growth mode, 9 bps without");
+  const book = (mid: number, half = 0.01) => ({ bids: [{ px: mid - half, sz: 1e6 }], asks: [{ px: mid + half, sz: 1e6 }] });
+  // pool mid 99, fair 100 (100 bps raw gap); $1k buys 10.0 tokens at $100 (fee+impact eat the whole gap) => net < 0
+  const thin = netEdge({ notionalUsd: 1000, fair: 100, poolMid: 99, tokensOut: 10, sellBackUsd: 985, multiplier: 1, hl: book(100), takerBps: 0.9, gasUsdPerSwap: 0.03 });
+  ok(thin.rawGapBps! < -99 && thin.netBps < 0 && thin.hedged, `raw −100 bps gap with costly fill => net ${thin.netBps.toFixed(1)} bps (< 0)`);
+  // deep pool: $1k buys 10.2 tokens (avg $98.04), sell-back loses 0.1%, perp at 100 => net clearly positive
+  const deep = netEdge({ notionalUsd: 1000, fair: 100, poolMid: 98, tokensOut: 10.2, sellBackUsd: 98 * 10.2 * 0.999, multiplier: 1, hl: book(100), takerBps: 0.9, gasUsdPerSwap: 0.03 });
+  const expect = 10.2 * 99.99 - 1000 - 10.2 * 99.99 * 0.001 - 10.2 * 0.01 - (10.2 * 99.99 + 10.2 * 100.01) * 0.9e-4 - 0.06;
+  ok(Math.abs(deep.netUsd - expect) < 1e-6 && deep.netBps > 0, `deep pool: net = locked − $1k − exit swap − close spread − fees − gas (${deep.netUsd.toFixed(2)} USD)`);
+  const mult = netEdge({ notionalUsd: 1000, fair: 800, poolMid: 784, tokensOut: 1.275, sellBackUsd: 784 * 1.275 * 0.999, multiplier: 8, hl: book(100), takerBps: 0.9, gasUsdPerSwap: 0.03 });
+  ok(Math.abs(mult.hedge!.qty - 10.2) < 1e-9, "hedge size = tokens x share multiplier (SNDKc-style multiplier 8)");
+  const nh = netEdge({ notionalUsd: 1000, fair: 100, poolMid: 98, tokensOut: 10.2, sellBackUsd: 995, multiplier: 1, hl: null, takerBps: 0.9, gasUsdPerSwap: 0.03 });
+  ok(!nh.hedged && nh.netUsd < 0 && /round trip/.test(nh.reason!), "no Hyperliquid book => round trip on the pool, never positive");
+  const x = exitPnl({ notionalUsd: 1000, tokens: 10, hedgeQty: 10, entryPerpPx: 101, entryFeesUsd: 0.09, entryGasUsd: 0.03, fundingUsd: 0.05 }, 1005, [{ px: 100.5, sz: 100 }], 0.9, 0.03);
+  ok(Math.abs(x.pnl - (5 + 5 + 0.05 - 0.09 - 10 * 100.5 * 0.9e-4 - 0.06)) < 1e-9, "exit PnL = spot + hedge + funding − fees − gas");
+  const pp = paperParams({ PAPER_NOTIONAL_USD: "500", PAPER_MAX_OPEN: "999" });
+  ok(pp.notionalUsd === 500 && pp.maxOpen === 30 && paperParams({}).notionalUsd === 1000 && paperParams({}).maxHoldHours === 24, "params from env with defaults and caps");
+
+  // engine with mocked quotes (no network, no keys)
+  const dir = fsx.mkdtempSync(pathx.join(os.tmpdir(), "navpaper-"));
+  let T = Date.parse("2026-12-04T12:00:00Z"); let poolMid = 98, sellFrac = 0.999, perp = 100;
+  const nm = (sym: string) => ({ symbol: sym, hlCoin: "xyz:" + sym, multiplier: 1, paused: false, hl: { funding: 0.00001 }, fair: { price: 100, flags: [] } });
+  const snapP = { gapBlocks: 0, names: [nm("AAA"), nm("BBB"), nm("CCC")] };
+  const deps = { snap: () => snapP, now: () => T,
+    quoteBuy: async (_n: any, usd: number) => ({ tokensOut: usd / (poolMid * 1.0002), poolMid }),
+    quoteSell: async (_n: any, tok: number) => tok * poolMid * sellFrac,
+    book: async () => book(perp), hlMeta: async () => ({}) };
+  const eng = new PaperEngine(dir, { ...paperParams({}), maxOpen: 2, takerBps: 0.9 }, deps);
+  await eng.step(); await eng.step(); await eng.step();
+  ok(eng.st.open.length === 2 && Object.keys(eng.edges).length === 3 && eng.edges.CCC.netBps > 0, "positive net => opens hedged paper positions, capped by PAPER_MAX_OPEN (2 of 3)");
+  await eng.step(); ok(eng.st.open.filter((o) => o.symbol === "AAA").length === 1, "at most one open position per stock");
+  T += 60_000; poolMid = 100; await eng.evaluate(snapP, snapP.names[0]); // AAA again: pool back at fair
+  const c1 = eng.st.closed.find((c) => c.symbol === "AAA");
+  ok(!!c1 && (c1.reason === "profitable" || c1.reason === "gap closed") && c1.pnl > 0, `pool converged => closes with real exit prices (${c1?.reason}, PnL $${c1?.pnl})`);
+  const eng2 = new PaperEngine(dir, { ...paperParams({}), maxOpen: 2, takerBps: 0.9 }, deps);
+  ok(eng2.st.closed.length === 1 && eng2.st.open.length === 1 && eng2.series.length >= 4, "state + net history survive a restart (persisted in PERSIST_DIR/paper)");
+  poolMid = 97; perp = 95; T += 25 * 3600_000; await eng2.step(); await eng2.step(); // BBB: perp fell (hedge gains), pool cheaper; after 25 h => max hold
+  const c2 = eng2.st.closed.find((c) => c.symbol === "BBB");
+  ok(!!c2 && ["max hold", "profitable"].includes(c2.reason) && Math.abs(c2.pnl - (c2.spotPnl + c2.hedgePnl + c2.fundingUsd - c2.feesUsd - c2.gasUsd)) < 0.02, `closed trade accounting adds up (${c2?.reason})`);
+  // no trade when net <= 0 (thin pool: big raw gap, costly fill)
+  const dir2 = fsx.mkdtempSync(pathx.join(os.tmpdir(), "navpaper-")); poolMid = 98; perp = 100;
+  const eng3 = new PaperEngine(dir2, { ...paperParams({}), takerBps: 0.9 }, { ...deps, quoteBuy: async (_n: any, usd: number) => ({ tokensOut: usd / 101, poolMid: 98 }) });
+  await eng3.step(); ok(eng3.st.open.length === 0 && eng3.edges.AAA.rawGapBps! < -150 && eng3.edges.AAA.netBps < 0, "raw −200 bps but net < 0 => no paper trade");
+  const s3 = eng3.summary(); ok(s3.label === "Paper trading, no real money" && s3.edges.positive === 0 && s3.stats.trades === 0, "summary is labelled and counts positive edges");
+  const ev = netEvents([{ t: 1, s: "A", raw: -50, net: -5 }, { t: 2, s: "A", raw: -60, net: 3 }, { t: 3, s: "A", raw: -60, net: 4 }, { t: 4, s: "A", raw: 0, net: -1 }, { t: 5, s: "A", raw: -70, net: 2 }], "*", 0, 0);
+  ok(ev.length === 2 && ev[0].t === 5 && ev[1].t === 2, "net alerts: fire only when net > 0, once per crossing, re-arm after it falls back");
+  ok(netEvents([{ t: 1, s: "A", raw: -300, net: -40 }], "*", 0, 0).length === 0, "a big raw gap with negative net never alerts");
+}
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);

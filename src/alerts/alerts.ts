@@ -15,7 +15,7 @@ export interface Sub { id: string; symbol: string; bps: number; createdAt: strin
 export interface AlertEvent { symbol: string; t: number; gapBps: number; pool: number; fair: number; url: string }
 export interface HistLike { rows: Record<string, { t: number; dex: number; fair: number | null }[]> }
 
-export const MIN_BPS = 5, MAX_BPS = 2000, MAX_SUBS = 20_000;
+export const MIN_BPS = 0, MAX_BPS = 2000, MAX_SUBS = 20_000;
 
 export class AlertStore {
   file: string; subs: Record<string, Sub>;
@@ -60,4 +60,15 @@ export function atom(feedUrl: string, title: string, ev: AlertEvent[], origin: s
     return `<entry><id>urn:navigator:alert:${e.symbol}:${e.t}</id><title>${x(t)}</title><updated>${new Date(e.t).toISOString()}</updated><link rel="alternate" href="${x(e.url)}"/><summary>${x(body)}</summary></entry>`;
   }).join("");
   return `<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><id>${x(feedUrl)}</id><title>${x(title)}</title><subtitle>Below-fair alerts from NAVigator Fair Swap</subtitle><updated>${updated}</updated><link rel="self" href="${x(feedUrl)}"/><link rel="alternate" href="${x(origin + "/alerts")}"/><author><name>NAVigator</name></author>${entries}</feed>`;
+}
+
+/** Atom feed for net-edge alerts (net > threshold for an $N buy after every cost). */
+export function netAtom(feedUrl: string, title: string, ev: { symbol: string; t: number; netBps: number; rawGapBps: number | null; url: string }[], notionalUsd: number) {
+  const updated = new Date(ev[0]?.t ?? Date.now()).toISOString();
+  const entries = ev.map((e) => {
+    const t = `${e.symbol}: net edge +${e.netBps.toFixed(1)} bps for a $${notionalUsd} buy`;
+    const body = `${e.symbol} at ${new Date(e.t).toISOString()}: a $${notionalUsd} buy on Aerodrome, hedged on Hyperliquid, nets about +${e.netBps.toFixed(1)} bps after pool fee, price impact, the exit swap, hedge taker fees and spread, and gas (raw mid gap ${e.rawGapBps == null ? "n/a" : e.rawGapBps.toFixed(1) + " bps"}). Fair Swap: ${e.url}. Prices move; check the live quote before you sign. Not investment advice.`;
+    return `<entry><id>urn:navigator:net:${e.symbol}:${e.t}</id><title>${x(t)}</title><updated>${new Date(e.t).toISOString()}</updated><link rel="alternate" href="${x(e.url)}"/><summary>${x(body)}</summary></entry>`;
+  }).join("");
+  return `<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><id>${x(feedUrl)}</id><title>${x(title)}</title><subtitle>Net-edge alerts from NAVigator (after all costs of a real fill)</subtitle><updated>${updated}</updated><link rel="self" href="${x(feedUrl)}"/>${entries}</feed>`;
 }

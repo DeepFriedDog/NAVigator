@@ -21,7 +21,8 @@ import { HistoryStore } from "./history.js";
 import { fairPayload, findName, gapRow } from "../api/fair.js";
 import { b64, checkFacilitator, gate, paymentInfo, x402Config, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcp, TOOLS } from "../api/mcp.js";
-import { AlertStore, atom, events as alertEvents } from "../alerts/alerts.js";
+import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/alerts.js";
+import { PaperEngine, netEvents, paperParams } from "../paper/engine.js";
 import { PartnerBadges } from "../partners/badges.js";
 import { Fills } from "../stats/fills.js";
 
@@ -51,6 +52,17 @@ const fills = stats ? new Fills(cfg, rpc, CODE!, PERSIST_DIR, (sym, t) => store.
   (sym) => { const n = current().snap?.names?.find((x: any) => x.symbol === sym); return n ? (n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0) : 8; }) : null;
 if (fills) { const loop = async () => { await fills.sync(stats!.cache.txs).catch(() => {}); setTimeout(loop, 60_000); }; setTimeout(loop, 20_000); }
 setInterval(() => store.prune(), 3600_000).unref();
+// Paper trading, no real money: executable $1k quotes + HL hedge -> net edge per stock; simulated positions in PERSIST_DIR/paper
+const HL_INFO = cfg.hyperliquid.info;
+const hlPost = (body: any) => fetch(HL_INFO, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) }).then((r) => { if (!r.ok) throw new Error(`HL ${r.status}`); return r.json(); });
+const paper = new PaperEngine(PERSIST_DIR, paperParams(), {
+  snap: () => liveSnap(),
+  quoteBuy: async (n, usd) => { const q = await quote(rpc, cfg, swapName(liveSnap(), n.symbol), "buy", BigInt(Math.round(usd * 1e6))); return { tokensOut: q.amountOutHuman, poolMid: q.midBefore }; },
+  quoteSell: async (n, tokens) => { const sn = swapName(liveSnap(), n.symbol); const q = await quote(rpc, cfg, sn, "sell", BigInt(Math.floor(tokens * 10 ** sn.tokenDecimals))); return q.amountOutHuman; },
+  book: async (coin) => { const d: any = await hlPost({ type: "l2Book", coin }); const [b, a] = d?.levels ?? []; const m = (x: any[]) => (x ?? []).map((l: any) => ({ px: Number(l.px), sz: Number(l.sz) })).filter((l) => l.px > 0 && l.sz > 0); const bids = m(b), asks = m(a); return bids.length && asks.length ? { bids, asks } : null; },
+  hlMeta: async () => { const d: any = await hlPost({ type: "meta", dex: cfg.names[0]?.hlCoin?.split(":")[0] ?? "xyz" }); return Object.fromEntries((d?.universe ?? []).map((u: any) => [u.name, { deployerFeeScale: Number(u.deployerFeeScale ?? 1), growthMode: u.growthMode === "enabled" }])); },
+});
+if (LIVE && process.env.PAPER_ENABLED !== "0") paper.start();
 const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, "");
 function origin(req: http.IncomingMessage) {
   if (PUBLIC_URL) return PUBLIC_URL;
@@ -195,8 +207,9 @@ http.createServer(async (req, res) => {
     const resourceUrl = origin(req) + url.pathname;
     const g = await gate(X402, req.headers, resourceUrl, paidOnly || over("fair:" + ip, X402.freePerMin));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
-    const body = n ? { ...fairPayload(snap, n, { origin: origin(req), corporate: corporateOf(n) }), partners: badgesOf(n), payments: paymentInfo(X402) }
-      : { timestamp: snap.ts, block: snap.block, session: snap.session, count: snap.names.length, stocks: snap.names.map((x: any) => gapRow(x, origin(req))), payments: paymentInfo(X402) };
+    const ne = (s: string) => { const r = paper.edges[s]; return r ? { netBps: r.netBps, netUsd: r.netUsd, notionalUsd: paper.p.notionalUsd, hedged: r.hedged, execGapBps: r.execGapBps, at: new Date(r.t).toISOString(), ...(r.skip ? { skip: r.skip } : {}) } : null; };
+    const body = n ? { ...fairPayload(snap, n, { origin: origin(req), corporate: corporateOf(n) }), netEdge: ne(n.symbol), partners: badgesOf(n), payments: paymentInfo(X402) }
+      : { timestamp: snap.ts, block: snap.block, session: snap.session, count: snap.names.length, stocks: snap.names.map((x: any) => ({ ...gapRow(x, origin(req)), netBps: paper.edges[x.symbol]?.netBps ?? null })), payments: paymentInfo(X402) };
     if (g.kind === "paid") {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
@@ -229,18 +242,24 @@ http.createServer(async (req, res) => {
     const sub = alerts.get(am[1]);
     if (!sub) return sendX(res, 404, JSON.stringify({ error: "no such alert" }));
     if (req.method === "DELETE") { alerts.remove(sub.id); return sendX(res, 200, JSON.stringify({ deleted: true })); }
-    const ev = alertEvents(store, sub.symbol, sub.bps, origin(req));
-    if (am[2]) return sendX(res, 200, atom(`${origin(req)}/alerts/${sub.id}.xml`, `NAVigator: ${sub.symbol === "*" ? "any stock" : sub.symbol} ≥ ${sub.bps} bps below fair`, ev, origin(req)), {}, "application/atom+xml; charset=utf-8");
+    const ev = netEvents(paper.series, sub.symbol, sub.bps).map((e) => ({ ...e, url: `${origin(req)}/swap?symbol=${e.symbol}&side=buy&amount=${paper.p.notionalUsd}` }));
+    if (am[2]) return sendX(res, 200, netAtom(`${origin(req)}/alerts/${sub.id}.xml`, `NAVigator: ${sub.symbol === "*" ? "any stock" : sub.symbol} net edge > ${sub.bps} bps for a $${paper.p.notionalUsd} buy`, ev, paper.p.notionalUsd), {}, "application/atom+xml; charset=utf-8");
     return sendX(res, 200, JSON.stringify({ ...sub, feed: `${origin(req)}/alerts/${sub.id}.xml`, events: ev }));
   }
   if (url.pathname === "/alerts/feed.xml" || url.pathname === "/api/alerts/events") {
-    const sym = url.searchParams.get("symbol") || "*"; const bps = Math.min(2000, Math.max(5, Number(url.searchParams.get("bps") ?? 30) || 30));
+    const sym = url.searchParams.get("symbol") || "*";
+    const raw = url.searchParams.get("basis") === "raw";
+    const bpsQ = Number(url.searchParams.get("bps") ?? (raw ? 30 : 0));
+    const bps = raw ? Math.min(2000, Math.max(5, bpsQ || 30)) : Math.min(2000, Math.max(0, Number.isFinite(bpsQ) ? bpsQ : 0));
     const known = sym === "*" ? "*" : cfg.names.find((x) => x.symbol.toLowerCase() === sym.toLowerCase())?.symbol;
     if (!known) return sendX(res, 404, JSON.stringify({ error: "unknown symbol" }));
-    const ev = alertEvents(store, known, bps, origin(req));
-    if (url.pathname.endsWith(".xml")) return sendX(res, 200, atom(`${origin(req)}/alerts/feed.xml?symbol=${known}&bps=${bps}`, `NAVigator: ${known === "*" ? "any stock" : known} ≥ ${bps} bps below fair`, ev, origin(req)), {}, "application/atom+xml; charset=utf-8");
-    return sendX(res, 200, JSON.stringify({ symbol: known, bps, subscriptions: alerts.count(), events: ev }));
+    if (raw) return sendX(res, 200, JSON.stringify({ basis: "raw", label: "Raw mid-price gaps, BEFORE pool fee, price impact, exit and hedge costs. Not a tradable signal.", symbol: known, bps, events: alertEvents(store, known, bps, origin(req)) }));
+    const ev = netEvents(paper.series, known, bps).map((e) => ({ ...e, url: `${origin(req)}/swap?symbol=${e.symbol}&side=buy&amount=${paper.p.notionalUsd}` }));
+    if (url.pathname.endsWith(".xml")) return sendX(res, 200, netAtom(`${origin(req)}/alerts/feed.xml?symbol=${known}&bps=${bps}`, `NAVigator: ${known === "*" ? "any stock" : known} net edge > ${bps} bps for a $${paper.p.notionalUsd} buy`, ev, paper.p.notionalUsd), {}, "application/atom+xml; charset=utf-8");
+    return sendX(res, 200, JSON.stringify({ basis: "net", label: `Net edge for a $${paper.p.notionalUsd} buy after pool fee, price impact, exit swap, Hyperliquid hedge (taker fee + spread, open and close) and gas`, trackingSince: paper.series[0] ? new Date(paper.series[0].t).toISOString() : null, symbol: known, bps, subscriptions: alerts.count(), events: ev }));
   }
+  // Paper trading ledger (no real money)
+  if (url.pathname === "/api/paper") return sendX(res, 200, JSON.stringify({ ...paper.summary(), method: "Every ~60 s per stock: exact Aerodrome quote for the buy and for selling the tokens back (MetaQuoter eth_call), Hyperliquid HIP-3 L2 book walked for the hedge (short at the bids, buy back at the asks), HIP-3 taker fee on both legs, gas per swap. Opens a simulated hedged position when net > 0; closes when its executable exit is profitable, when the pool is back at fair, or at max hold. No orders are ever sent." }));
   // 4. Partner badges + 5. best fills
   if (url.pathname === "/api/partners") {
     const snap = current().snap;
@@ -262,7 +281,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === "/api/meta") {
     return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
-  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html" };
+  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html" };
   if (url.pathname === "/skill.md" || url.pathname === "/skills/navigator/SKILL.md") { const f = path.join(ROOT, "skills", "navigator", "SKILL.md"); if (fs.existsSync(f)) return sendX(res, 200, fs.readFileSync(f, "utf8"), {}, "text/markdown; charset=utf-8"); }
   const file = pages[url.pathname] ?? url.pathname.slice(1);
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));

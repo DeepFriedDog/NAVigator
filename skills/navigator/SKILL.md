@@ -34,6 +34,15 @@ Read `gapBps`: pool price vs fair value in basis points.
 Answer the user with the number, the direction word and the time, e.g. "NVDAc pool is 12.4 bps below fair value
 ($157.36 vs $157.55) as of 15:20 UTC; pool fee 2.8 bps." Never call a gap a guaranteed profit.
 
+**Net edge after every cost.** `gapBps` is the pool MID price, before the pool fee and price impact. `netEdge.netBps`
+is what a real $1,000 buy nets after the pool fee, price impact, the exit swap, a Hyperliquid hedge (taker fee + spread,
+open and close) and gas. On thin pools a large `gapBps` usually has a negative `netEdge.netBps`: say so. Only call a stock
+"cheap after costs" when `netEdge.netBps > 0`.
+
+Paper trading, no real money: `curl -s https://navigator-stocks.up.railway.app/api/paper` returns NAVigator's public
+paper ledger (simulated hedged $1,000 trades opened only when the net edge is positive; open positions, closed trades with
+costs and PnL, win rate) and `edges.rows[]`, the net edge of every stock right now.
+
 Every stock at once, to find the cheapest: `curl -s https://navigator-stocks.up.railway.app/api/fair` and sort
 `stocks[]` by `gapBps` ascending.
 
