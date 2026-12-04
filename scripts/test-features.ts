@@ -169,6 +169,7 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   const dir2 = fsx.mkdtempSync(pathx.join(os.tmpdir(), "navpaper-")); poolMid = 98; perp = 100;
   const eng3 = new PaperEngine(dir2, { ...paperParams({}), takerBps: 0.9 }, { ...deps, quoteBuy: async (_n: any, usd: number) => ({ tokensOut: usd / 101, poolMid: 98 }) });
   await eng3.step(); ok(eng3.st.open.length === 0 && eng3.edges.AAA.rawGapBps! < -150 && eng3.edges.AAA.netBps < 0, "raw −200 bps but net < 0 => no paper trade");
+  ok(fsx.existsSync(pathx.join(dir2, "paper", "state.json")), "ledger start date is persisted before the first trade");
   const s3 = eng3.summary(); ok(s3.label === "Paper trading, no real money" && s3.edges.positive === 0 && s3.stats.trades === 0, "summary is labelled and counts positive edges");
   const ev = netEvents([{ t: 1, s: "A", raw: -50, net: -5 }, { t: 2, s: "A", raw: -60, net: 3 }, { t: 3, s: "A", raw: -60, net: 4 }, { t: 4, s: "A", raw: 0, net: -1 }, { t: 5, s: "A", raw: -70, net: 2 }], "*", 0, 0);
   ok(ev.length === 2 && ev[0].t === 5 && ev[1].t === 2, "net alerts: fire only when net > 0, once per crossing, re-arm after it falls back");

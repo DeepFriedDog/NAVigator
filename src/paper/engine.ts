@@ -60,6 +60,7 @@ export class PaperEngine {
   constructor(dir: string, public p: PaperParams, private d: Deps) {
     this.file = path.join(dir, "paper", "state.json"); this.netDir = path.join(dir, "paper", "net");
     this.st = readJson(this.file, { startedAt: this.now(), open: [], closed: [], lastClose: {}, seq: 0 });
+    if (!fs.existsSync(this.file)) { try { this.save(); } catch {} } // pin the ledger start date before the first trade
     this.loadSeries();
   }
   private now() { return this.d.now ? this.d.now() : Date.now(); }
