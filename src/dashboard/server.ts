@@ -93,7 +93,7 @@ function current(): { snap: any; source: string } {
 }
 
 if (LIVE) {
-  const col = new Collector(cfg);
+  const col = new Collector(cfg, (token) => partners.navHeld(token));
   const tick = async () => {
     if (!localLatest()) {
       try { live = await col.snapshot(live ? live.toBlock + 1 : null); remember(live); liveErr = null; }

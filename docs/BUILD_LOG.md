@@ -25,6 +25,7 @@
 ## 2026-12-01 evening: agents, alerts, partners, 30 stocks
 - Fair-value API `/api/fair/{symbol}` with x402 v2 pay-per-call built in (off until a treasury address is set; 402 flow tested against a mocked facilitator and the public x402.org Base Sepolia facilitator, which rejects an unsigned payment as expected; no keys or funds used).
 - MCP server at `/mcp` (get_gap, get_fair_value, get_swap_link, list_stocks) and a Bankr skill in `skills/navigator/`.
+- 2026-12-06 closed-hours unit-mismatch guard: when keldrin says expected_closed (or the calendar is weekend/holiday), raise the NAV-vs-HL unit check from 500 to 3000 bps, but only publish a fair if Hyperliquid mid and the Aerodrome pool agree within 200 bps; quotes are labelled "markets closed, NAV held"; paper trades are tagged session=closed.
 - 2026-12-06 keldrin integration finalized: calls tagged `x-keldrin-client: navigator`, verified NAV round + freshness from `/v1/overview` shown on Fair Swap ("Official NAV ... verified by keldrin"), named review reasons on the check badge, overdue dividends stay visible, keldrin's attribution wording used verbatim.
 - Below-fair alerts as private Atom feeds; partner badges via Proof of Stock and keldrin, plus a dividend warning (NVDA $0.25 record Dec 2, multiplier change expected Dec 23, ~16 bps).
 - Best-fills leaderboard from chain data. First entry: the first real Fair Swap, 0xbc319f… (5 USDC -> NVDAc), filled better than fair.

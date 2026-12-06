@@ -30,7 +30,7 @@ export interface KelBadge { status: string | null; pass: number; fail: number; r
 /** Verified Chainlink NAV as keldrin read it (round id = re-readable onchain with getRoundData on the feed). */
 export interface KelNav { roundId: string; nav: number | null; updatedAt: string | null; ageSecAtRead: number | null; readAt: string | null; staleness: string | null; extended: string | null; dexPremiumPct: number | null; gapReflectsMarketClosure: boolean | null }
 export interface KelEvent { token: string; ticker: string; type: string; status: string; perShare: number | null; recordDate: string | null; payableDate: string | null; expectedAdjustmentDate: string | null; secUrl: string | null; quoted: string | null; description: string | null; adjustedAt?: string | null }
-interface Cache { pos: Record<string, PosBadge>; kel: Record<string, KelBadge>; events: KelEvent[]; eventsAt: string | null; navs?: Record<string, KelNav>; navsAt?: string | null; errors: Record<string, string> }
+interface Cache { pos: Record<string, PosBadge>; kel: Record<string, KelBadge>; events: KelEvent[]; eventsAt: string | null; navs?: Record<string, KelNav>; navsAt?: string | null; marketSession?: string | null; errors: Record<string, string> }
 
 async function getJson(url: string, ms = 15_000, headers: Record<string, string> = UA) {
   const r = await fetch(url, { headers, signal: AbortSignal.timeout(ms) });
@@ -85,15 +85,26 @@ export class PartnerBadges {
   /** Verified Chainlink NAV for every stock keldrin has a verified feed for: one cached call (/v1/overview), not one per token. */
   async navs() {
     try {
-      const rows = (await getJson(`${KEL}/v1/overview`, 20_000, KEL_HEADERS))?.data?.stocks ?? [];
+      const ov = (await getJson(`${KEL}/v1/overview`, 20_000, KEL_HEADERS))?.data ?? {};
+      const rows = ov.stocks ?? [];
       const out: Record<string, KelNav> = {};
       for (const r of rows) {
         const n = r?.nav; if (!n?.round_id || !r.token) continue;
         out[String(r.token).toLowerCase()] = { roundId: String(n.round_id), nav: n.nav != null ? Number(n.nav) : null, updatedAt: n.updated_at ?? null, ageSecAtRead: n.age_s ?? null, readAt: n.read_at ?? null,
           staleness: r.staleness?.state ?? null, extended: r.staleness?.extended?.state ?? null, dexPremiumPct: r.dex?.nav_premium_pct != null ? Number(r.dex.nav_premium_pct) : null, gapReflectsMarketClosure: r.dex?.gap_reflects_market_closure ?? null };
       }
-      this.c.navs = out; this.c.navsAt = new Date().toISOString(); delete this.c.errors.navs;
+      this.c.navs = out; this.c.navsAt = new Date().toISOString(); this.c.marketSession = ov.market?.session ?? this.c.marketSession ?? null; delete this.c.errors.navs;
     } catch (e: any) { this.c.errors.navs = String(e?.message ?? e).slice(0, 80); this.c.navsAt = new Date(Date.now() - this.navsTtlMs + 60_000).toISOString(); }
+  }
+  /** true = keldrin says the official NAV is held because the market is closed; false = do not loosen the unit check; null = unknown (caller may use the calendar). */
+  navHeld(token: string): boolean | null {
+    const k = this.c.navs?.[token.toLowerCase()];
+    if (k?.staleness === "expected_closed") return true;
+    if (k?.staleness === "fresh" || k?.staleness === "unexpectedly_stale") return false;
+    const ses = this.c.marketSession;
+    if (ses === "weekend" || ses === "holiday") return true;
+    if (ses === "regular") return false;
+    return null;
   }
   /** Next corporate action for a token within `days`, with its estimated effect on fair value. */
   corporate(token: string, price: number | null, days = 45, now = new Date()): CorporateHint | null {

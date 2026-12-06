@@ -41,14 +41,20 @@ export interface Deps {
   hlMeta: () => Promise<Record<string, { deployerFeeScale: number; growthMode: boolean }>>;
   now?: () => number;
 }
-export interface Open { id: string; symbol: string; hlCoin: string; openedAt: number; notionalUsd: number; tokens: number; buyPx: number; fairAtEntry: number; poolMidAtEntry: number;
+export interface Open { id: string; symbol: string; hlCoin: string; openedAt: number; session: PaperSession; notionalUsd: number; tokens: number; buyPx: number; fairAtEntry: number; poolMidAtEntry: number;
   rawGapBpsAtEntry: number | null; netBpsAtEntry: number; hedgeQty: number; entryPerpPx: number | null; multiplier: number; entryFeesUsd: number; entryGasUsd: number; fundingUsd: number;
   lastMarkAt: number; mark: { t: number; pnl: number; sellBackUsd: number; closePx: number | null } | null }
 export interface Closed extends Open { closedAt: number; reason: "profitable" | "gap closed" | "max hold"; sellBackUsd: number; exitPerpPx: number | null; spotPnl: number; hedgePnl: number; feesUsd: number; gasUsd: number; pnl: number; holdMin: number }
-export interface EdgeRow { symbol: string; t: number; hedged: boolean; rawGapBps: number | null; execGapBps: number | null; netBps: number; netUsd: number; buyPx: number; fair: number | null; poolMid: number; costs: Edge["costs"]; reason?: string; skip?: string }
+export interface EdgeRow { symbol: string; t: number; session: PaperSession; hedged: boolean; rawGapBps: number | null; execGapBps: number | null; netBps: number; netUsd: number; buyPx: number; fair: number | null; poolMid: number; costs: Edge["costs"]; reason?: string; skip?: string }
 export interface NetPt { t: number; s: string; raw: number | null; net: number | null }
 
-const SKIP_FLAGS = new Set(["HL_MISSING", "HL_BOOK_WIDE", "UNIT_MISMATCH", "FALLBACK_NAV"]);
+const SKIP_FLAGS = new Set(["HL_MISSING", "HL_BOOK_WIDE", "UNIT_MISMATCH", "HL_POOL_DISAGREE", "FALLBACK_NAV"]);
+export type PaperSession = "closed" | "regular" | "extended";
+function paperSession(snap: any, n: any): PaperSession {
+  if ((n.fair?.flags ?? []).includes("NAV_HELD") || n.fair?.label || snap?.session === "weekend" || snap?.session === "holiday") return "closed";
+  if (snap?.session === "regular") return "regular";
+  return "extended";
+}
 const DAY = 86400_000;
 
 export class PaperEngine {
@@ -105,7 +111,8 @@ export class PaperEngine {
     if (!(q.tokensOut > 0)) return;
     const back = await this.d.quoteSell(n, q.tokensOut).catch(() => null);
     const e = netEdge({ notionalUsd: N, fair, poolMid: q.poolMid, tokensOut: q.tokensOut, sellBackUsd: back, multiplier: n.multiplier, hl: book, takerBps: taker, gasUsdPerSwap: this.p.gasUsdPerSwap });
-    const row: EdgeRow = { symbol: n.symbol, t, hedged: e.hedged, rawGapBps: e.rawGapBps == null ? null : round(e.rawGapBps, 2), execGapBps: e.execGapBps == null ? null : round(e.execGapBps, 2), netBps: round(e.netBps, 2), netUsd: round(e.netUsd, 2), buyPx: round(e.buyPx, 4), fair, poolMid: round(q.poolMid, 4),
+    const session = paperSession(snap, n);
+    const row: EdgeRow = { symbol: n.symbol, t, session, hedged: e.hedged, rawGapBps: e.rawGapBps == null ? null : round(e.rawGapBps, 2), execGapBps: e.execGapBps == null ? null : round(e.execGapBps, 2), netBps: round(e.netBps, 2), netUsd: round(e.netUsd, 2), buyPx: round(e.buyPx, 4), fair, poolMid: round(q.poolMid, 4),
       costs: { entryPoolUsd: round(e.costs.entryPoolUsd, 2), exitPoolUsd: round(e.costs.exitPoolUsd, 2), hedgeSpreadUsd: round(e.costs.hedgeSpreadUsd, 2), hedgeFeesUsd: round(e.costs.hedgeFeesUsd, 2), gasUsd: round(e.costs.gasUsd, 2) }, ...(e.reason ? { reason: e.reason } : {}), ...(skip ? { skip } : {}) };
     this.edges[n.symbol] = row;
     this.record({ t, s: n.symbol, raw: row.rawGapBps, net: skip ? null : row.netBps });
@@ -133,7 +140,7 @@ export class PaperEngine {
     const cooling = t - (this.st.lastClose[n.symbol] ?? 0) < this.p.cooldownMin * 60_000;
     if (!skip && e.hedged && e.netBps > this.p.minNetBps && !this.st.open.some((o) => o.symbol === n.symbol) && this.st.open.length < this.p.maxOpen && !cooling && e.hedge && fair) {
       const id = `P${++this.st.seq}`;
-      this.st.open.push({ id, symbol: n.symbol, hlCoin: n.hlCoin, openedAt: t, notionalUsd: N, tokens: q.tokensOut, buyPx: round(e.buyPx, 6), fairAtEntry: fair, poolMidAtEntry: q.poolMid, rawGapBpsAtEntry: row.rawGapBps, netBpsAtEntry: row.netBps,
+      this.st.open.push({ id, symbol: n.symbol, hlCoin: n.hlCoin, openedAt: t, session, notionalUsd: N, tokens: q.tokensOut, buyPx: round(e.buyPx, 6), fairAtEntry: fair, poolMidAtEntry: q.poolMid, rawGapBpsAtEntry: row.rawGapBps, netBpsAtEntry: row.netBps,
         hedgeQty: e.hedge.qty, entryPerpPx: e.hedge.avgBid, multiplier: n.multiplier, entryFeesUsd: e.hedge.qty * e.hedge.avgBid * taker / 1e4, entryGasUsd: this.p.gasUsdPerSwap, fundingUsd: 0, lastMarkAt: t, mark: null });
       this.save();
     }
@@ -148,6 +155,12 @@ export class PaperEngine {
       startedAt: new Date(this.st.startedAt).toISOString(),
       params: { notionalUsd: this.p.notionalUsd, maxOpen: this.p.maxOpen, maxHoldHours: this.p.maxHoldHours, minNetBps: this.p.minNetBps, cooldownMin: this.p.cooldownMin, gasUsdPerSwap: this.p.gasUsdPerSwap, enabled: this.p.enabled },
       stats: { trades: c.length, open: this.st.open.length, wins, winRate: c.length ? round(wins / c.length, 4) : null, cumulativePnlUsd: round(cum, 2), openMarkUsd: round(openMark, 2) },
+      bySession: (['closed', 'regular', 'extended'] as PaperSession[]).reduce((acc, s) => {
+        const rows = c.filter((x) => (x.session ?? 'regular') === s);
+        const winsS = rows.filter((x) => x.pnl > 0).length;
+        acc[s] = { trades: rows.length, open: this.st.open.filter((x) => (x.session ?? 'regular') === s).length, wins: winsS, cumulativePnlUsd: round(rows.reduce((a, x) => a + x.pnl, 0), 2) };
+        return acc;
+      }, {} as Record<PaperSession, { trades: number; open: number; wins: number; cumulativePnlUsd: number }>),
       open: this.st.open, closed: [...c].reverse().slice(0, 200),
       edges: { updated: edges.length ? new Date(Math.max(...edges.map((e) => e.t))).toISOString() : null, positive: edges.filter((e) => !e.skip && e.netBps > 0).length, count: edges.length, rows: edges },
     };

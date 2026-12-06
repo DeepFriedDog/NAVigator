@@ -30,7 +30,9 @@ export function fairPayload(snap: any, n: any, o: FairOpts) {
     hyperliquid: n.hl ? { coin: n.hlCoin, mid: n.hl.mid, oracle: n.hl.oracle, bookSpreadBps: n.hl.bookSpreadBps, dayVolumeUsd: n.hl.dayNtlVlm } : null,
     corporateAction: c ? { ...c, dividendAdjustedFair: adjFair } : null,
     flags: n.fair?.flags ?? [], paused: !!n.paused,
-    session: snap.session, block: snap.block, timestamp: snap.ts,
+    session: snap.session, closedHours: !!(n.fair?.label) || (n.fair?.flags ?? []).includes("NAV_HELD"),
+    label: n.fair?.label ?? null, reason: n.fair?.reason ?? null,
+    block: snap.block, timestamp: snap.ts,
     swapUrl: swapLink(o.origin, n.symbol, gap != null && gap > 0 ? "sell" : "buy"),
     sources: [
       { name: "Hyperliquid HIP-3 (trade.xyz)", what: n.fair?.source === "HL_ORACLE" ? "oracle price (US market hours)" : "order-book mid (24/7)", url: "https://app.hyperliquid.xyz/trade/" + encodeURIComponent(n.hlCoin) },
@@ -44,5 +46,5 @@ export function fairPayload(snap: any, n: any, o: FairOpts) {
 /** Compact row for lists (GET /api/fair, MCP get_gap). */
 export function gapRow(n: any, origin: string) {
   const gap = n.fair?.dexVsFairBps ?? null;
-  return { symbol: n.symbol, fair: n.fair?.price ?? null, poolPrice: n.dexMid, gapBps: gap, fairSource: n.fair?.source ?? "NONE", swapUrl: swapLink(origin, n.symbol, gap != null && gap > 0 ? "sell" : "buy") };
+  return { symbol: n.symbol, fair: n.fair?.price ?? null, poolPrice: n.dexMid, gapBps: gap, fairSource: n.fair?.source ?? "NONE", label: n.fair?.label ?? null, closedHours: !!(n.fair?.label) || (n.fair?.flags ?? []).includes("NAV_HELD"), swapUrl: swapLink(origin, n.symbol, gap != null && gap > 0 ? "sell" : "buy") };
 }

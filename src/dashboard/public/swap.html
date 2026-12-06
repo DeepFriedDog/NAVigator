@@ -116,8 +116,11 @@ async function loadMarkets() {
   });
   if ($("alertSym").options.length === 1) snap.names.forEach(n => $("alertSym").insertAdjacentHTML("beforeend", `<option>${n.symbol}</option>`));
   const n = snap.names.find(x => x.symbol === sym);
-  $("fairSrc").textContent = `Fair: HIP-3 ${snap.marketOpen ? "oracle" : "mid"} ⓘ`;
-  $("fairSrc").title = `Fair value = Hyperliquid HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × share multiplier (${sessionShort(snap)}) · source ${n?.fair.source ?? ""}`;
+  const held = !!(n?.fair?.label) || (n?.fair?.flags || []).includes("NAV_HELD");
+  $("fairSrc").textContent = held ? "Fair: HIP-3 mid · markets closed, NAV held ⓘ" : `Fair: HIP-3 ${snap.marketOpen ? "oracle" : "mid"} ⓘ`;
+  $("fairSrc").title = held
+    ? (n.fair.reason || n.fair.label || "markets closed, NAV held") + ` · source ${n?.fair.source ?? ""}`
+    : `Fair value = Hyperliquid HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × share multiplier (${sessionShort(snap)}) · source ${n?.fair.source ?? ""}`;
   $("alertFeedLink").href = `/alerts?symbol=${encodeURIComponent(sym)}`;
   renderPartners(); renderEdge(); checkAlert();
 }

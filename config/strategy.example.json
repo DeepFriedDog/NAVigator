@@ -27,5 +27,10 @@
     "costStressMultiplier": 2,
     "bootstrapBlockHours": 1,
     "bootstrapIters": 1000
+  },
+  "fairValue": {
+    "_note": "Optional overrides. Defaults live in code: closedHoursUnitMismatchBps 3000, hlPoolAgreeBps 200. unitMismatchBps stays in config.json (500).",
+    "closedHoursUnitMismatchBps": 3000,
+    "hlPoolAgreeBps": 200
   }
 }

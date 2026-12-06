@@ -22,7 +22,7 @@ export class Collector {
   /** names left out of snapshots (ambiguous token, pool mismatch, read failure) and why */
   skip: Record<string, string> = {};
   private active() { return this.cfg.names.filter((n) => this.metas[n.symbol] && this.tokens[n.symbol]); }
-  constructor(private cfg: Config) {
+  constructor(private cfg: Config, private navHeld?: (token: string) => boolean | null) {
     this.client = makeClient(cfg.rpcUrls);
     this.hl = new HyperliquidClient(cfg.hyperliquid.info, cfg.hyperliquid.dex);
   }
@@ -87,8 +87,9 @@ export class Collector {
       const feed = this.feeds[t.contract_address.toLowerCase()];
       const nav = pickNav(feed ? feedBy[feed.toLowerCase()] : undefined, t);
       const paused = (t.paused_features?.length ?? 0) > 0;
-      const fv = computeFair(this.cfg, Math.floor(nowMs / 1000), session, t.multiplier, hl, book, nav, paused);
       const dexMid = rawToHuman(sqrtX96ToRawPrice(st.sqrtPriceX96), meta);
+      const held = this.navHeld?.(t.contract_address);
+      const fv = computeFair(this.cfg, Math.floor(nowMs / 1000), session, t.multiplier, hl, book, nav, paused, { dexMid, navHeld: held ?? undefined });
       const exec = this.cfg.recorder.execSizesUsd.flatMap((usd) => (["buy", "sell"] as const).map((side) => {
         const r = simulateSwap(meta, st.sqrtPriceX96, st.liquidity, st.ticks, side, usd);
         return { side, usd, avgPx: round(r.avgPx, 4), impactBps: round(r.impactBps, 2), ticksCrossed: r.ticksCrossed, exhausted: r.exhausted };
@@ -105,7 +106,7 @@ export class Collector {
         hl: hl ? { mid: book ? round((book.bid + book.ask) / 2, 4) : hl.midPx, bid: book?.bid ?? null, ask: book?.ask ?? null, bookSpreadBps: book ? round(book.spreadBps, 2) : null, mark: hl.markPx, oracle: hl.oraclePx, funding: hl.funding, fundingAnnPct: round(hl.fundingAnnPct, 2), dayNtlVlm: Math.round(hl.dayNtlVlm), openInterest: hl.openInterest, szDecimals: hl.szDecimals } : null,
         sigmaAnn: this.vols[n.hlCoin] ?? null,
         nav: { price: fv.nav, source: fv.navSource, ageSec: fv.navAgeSec, fresh: fv.navFresh, reason: fv.navReason, apiPrice: t.nav_price ?? null, apiUpdatedAt: t.nav_price_updated_at ?? null, feed: feed ?? null },
-        fair: { price: fv.fair !== null ? round(fv.fair, 4) : null, source: fv.source, hlPerShare: fv.hlPerShare, hlFair: fv.hlFair !== null ? round(fv.hlFair, 4) : null, navVsHlBps: fv.navVsHlBps !== null ? round(fv.navVsHlBps, 2) : null, dexVsFairBps: fv.fair ? round(((dexMid - fv.fair) / fv.fair) * 1e4, 2) : null, flags: fv.flags },
+        fair: { price: fv.fair !== null ? round(fv.fair, 4) : null, source: fv.source, hlPerShare: fv.hlPerShare, hlFair: fv.hlFair !== null ? round(fv.hlFair, 4) : null, navVsHlBps: fv.navVsHlBps !== null ? round(fv.navVsHlBps, 2) : null, dexVsFairBps: fv.fair ? round(((dexMid - fv.fair) / fv.fair) * 1e4, 2) : null, flags: fv.flags, label: fv.label, reason: fv.reason, hlPoolBps: fv.hlPoolBps !== null ? round(fv.hlPoolBps, 2) : null },
         quote, hedgeExample: hedge,
         swaps: poolSwaps,
       }];

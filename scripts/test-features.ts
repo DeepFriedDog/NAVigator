@@ -13,6 +13,7 @@ import fsx from "node:fs";
 import pathx from "node:path";
 import { generateKeyPairSync, verify as edVerify } from "node:crypto";
 import { fairPayload, findName } from "../src/api/fair.js";
+import { computeFair, CLOSED_HOURS_LABEL } from "../src/engine/fairvalue.js";
 import { handleMcp } from "../src/api/mcp.js";
 import { events } from "../src/alerts/alerts.js";
 import { PartnerBadges } from "../src/partners/badges.js";
@@ -29,6 +30,27 @@ const n = findName(snap, "nvda")!; ok(n?.symbol === "NVDAc", "findName accepts N
 const fp = fairPayload(snap, n, { origin: "https://x" });
 ok(fp.gapBps === -31.7 && fp.verdict.startsWith("pool below") && fp.swapUrl === "https://x/swap?symbol=NVDAc&side=buy", "fair payload: gap, verdict, buy link");
 ok(fp.sources.length >= 3 && fp.nav.price === 157.1 && fp.pool.feeBps === 3, "fair payload: sources, NAV, fee bps");
+
+// ---------- closed-hours UNIT_MISMATCH guard ----------
+{
+  const fvCfg = { fairValue: { navMaxAgeSecMarketHours: 3600, navDeviationBandBps: 50, unitMismatchBps: 500, hlMaxBookSpreadBps: 50, useHlOracleInMarketHours: true } } as any;
+  const nowSec = Date.parse("2026-12-06T19:00:00Z") / 1000;
+  const hl = { coin: "xyz:NVDA", szDecimals: 2, funding: 0, fundingAnnPct: 0, openInterest: 0, oraclePx: 141.02, markPx: 141.6, midPx: 141.665, dayNtlVlm: 1 };
+  const nav = { price: 134.08, updatedAt: nowSec - 160000, source: "chainlink" as const };
+  const a = computeFair(fvCfg, nowSec, "weekend", 1.00054, hl, null, nav, false, { dexMid: 141.606, navHeld: true });
+  ok(a.fair !== null && a.flags.includes("NAV_HELD") && a.label === CLOSED_HOURS_LABEL && !a.flags.includes("UNIT_MISMATCH"), "closed hours: NAV held, HL and pool agree => fair + label");
+  const b = computeFair(fvCfg, nowSec, "weekend", 1.00054, hl, null, nav, false, { dexMid: 147.5, navHeld: true });
+  ok(b.fair === null && b.flags.includes("HL_POOL_DISAGREE") && /disagree/.test(b.reason ?? ""), "closed hours: HL and pool disagree => no fair, clear reason");
+  const c = computeFair(fvCfg, nowSec, "weekend", 1.00054, hl, null, { ...nav, price: 70 }, false, { dexMid: 141.606, navHeld: true });
+  ok(c.fair === null && c.flags.includes("UNIT_MISMATCH"), "closed hours: NAV off by > 3000 bps => still unit mismatch");
+  const d = computeFair(fvCfg, nowSec, "regular", 1.00054, hl, null, { ...nav, price: 120 }, false, { dexMid: 141.606, navHeld: false });
+  ok(d.fair === null && d.flags.includes("UNIT_MISMATCH"), "regular hours: 540 bps NAV vs HL => unit mismatch");
+  const e = computeFair(fvCfg, nowSec, "weekend", 1.00054, hl, null, nav, false, { dexMid: 141.606 });
+  ok(e.fair !== null && e.label === CLOSED_HOURS_LABEL, "weekend calendar fallback applies the closed-hours guard");
+  const heldSnap = { ...snap, session: "weekend", names: [{ ...n, fair: { ...n.fair, price: 141.74, flags: ["NAV_HELD"], label: CLOSED_HOURS_LABEL } }] };
+  const fp2 = fairPayload(heldSnap, heldSnap.names[0], { origin: "https://x" });
+  ok(fp2.closedHours === true && fp2.label === CLOSED_HOURS_LABEL && fp2.fair === 141.74, "fair payload: closed-hours label");
+}
 
 // x402: payments off
 const off = x402Config({});
@@ -178,6 +200,12 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   await eng3.step(); ok(eng3.st.open.length === 0 && eng3.edges.AAA.rawGapBps! < -150 && eng3.edges.AAA.netBps < 0, "raw −200 bps but net < 0 => no paper trade");
   ok(fsx.existsSync(pathx.join(dir2, "paper", "state.json")), "ledger start date is persisted before the first trade");
   const s3 = eng3.summary(); ok(s3.label === "Paper trading, no real money" && s3.edges.positive === 0 && s3.stats.trades === 0, "summary is labelled and counts positive edges");
+  const dirC = fsx.mkdtempSync(pathx.join(os.tmpdir(), "navpaper-")); poolMid = 98; perp = 100;
+  const snapC = { gapBlocks: 0, session: "weekend", names: [{ symbol: "DDD", hlCoin: "xyz:DDD", multiplier: 1, paused: false, hl: { funding: 0 }, fair: { price: 100, flags: ["NAV_HELD"], label: "markets closed, NAV held" } }] };
+  const engC = new PaperEngine(dirC, { ...paperParams({}), takerBps: 0.9 }, { ...deps, snap: () => snapC, now: () => Date.parse("2026-12-06T19:00:00Z"),
+    quoteBuy: async (_n, usd) => ({ tokensOut: usd / (98 * 1.0002), poolMid: 98 }), quoteSell: async (_n, tok) => tok * 98 * 0.999, book: async () => book(100), hlMeta: async () => ({}) });
+  await engC.step();
+  ok(engC.st.open[0]?.session === "closed" && engC.edges.DDD.session === "closed" && engC.summary().bySession.closed.open === 1 && engC.summary().bySession.regular.trades === 0, "paper: closed-hours trades tagged session=closed and reported apart");
   const ev = netEvents([{ t: 1, s: "A", raw: -50, net: -5 }, { t: 2, s: "A", raw: -60, net: 3 }, { t: 3, s: "A", raw: -60, net: 4 }, { t: 4, s: "A", raw: 0, net: -1 }, { t: 5, s: "A", raw: -70, net: 2 }], "*", 0, 0);
   ok(ev.length === 2 && ev[0].t === 5 && ev[1].t === 2, "net alerts: fire only when net > 0, once per crossing, re-arm after it falls back");
   ok(netEvents([{ t: 1, s: "A", raw: -300, net: -40 }], "*", 0, 0).length === 0, "a big raw gap with negative net never alerts");
