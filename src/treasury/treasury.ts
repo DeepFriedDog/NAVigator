@@ -32,6 +32,13 @@ export class Treasury {
     if (this.busy) return; this.busy = true;
     try {
       const head = Number(await this.rpc.getBlockNumber());
+      const bal = async (t: `0x${string}`) => Number(await this.rpc.readContract({ address: t, abi: BAL, functionName: "balanceOf", args: [this.payTo] }));
+      const readHoldings = async () => {
+        const toks: Record<string, number> = {};
+        for (const t of tokens) { try { const v = await bal(t.token); if (v > 0) toks[t.symbol] = v; } catch { } }
+        this.st.holdings = { t: Date.now(), usdc: (await bal(this.usdc)) / 1e6, tokens: toks };
+      };
+      if (!this.st.holdings) { await readHoldings(); this.save(); } // show balances before the inflow backfill finishes
       const settled = new Set(this.st.settled.map((s) => s.tx));
       for (let a = this.st.cursor + 1; a <= head; a += this.chunk) {
         const b = Math.min(head, a + this.chunk - 1);
@@ -43,10 +50,7 @@ export class Treasury {
         }
         this.st.cursor = b; this.save();
       }
-      const bal = async (t: `0x${string}`) => Number(await this.rpc.readContract({ address: t, abi: BAL, functionName: "balanceOf", args: [this.payTo] }));
-      const toks: Record<string, number> = {};
-      for (const t of tokens) { try { const v = await bal(t.token); if (v > 0) toks[t.symbol] = v; } catch { } }
-      this.st.holdings = { t: Date.now(), usdc: (await bal(this.usdc)) / 1e6, tokens: toks };
+      await readHoldings();
       this.save(); this.lastErr = null;
     } catch (e: any) { this.lastErr = String(e?.shortMessage ?? e?.message ?? e).slice(0, 160); }
     finally { this.busy = false; }

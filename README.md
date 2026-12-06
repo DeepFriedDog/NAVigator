@@ -67,6 +67,18 @@ Hyperliquid HIP-3 xyz (marks, funding) +          v                             
                                        data/latest.json     --> dashboard / API                          + HIP-3 hedger (API wallet)
 ```
 
+## Closed hours, proof, treasury (season additions)
+
+- **`/afterhours`** (`/api/afterhours`, `/api/session`) is Fair Swap while US markets are closed. It has a session badge on every page, a 7-day board of each pool vs HIP-3 fair (median gap, % within 25 bps), the pools below fair right now, scored Builder Code fills and closed-session paper trades. It builds on the "markets closed, NAV held" guard.
+- **Net-edge quote.** The Fair Swap quote returns `net` (all-in vs fair after pool fee, impact and gas, the worst case at the slippage floor, and a hedged round trip), `session` and `checks`.
+- **Token checks** (`src/partners/checks.ts`) cover the Proof of Stock issuer list and look-alike guard, keldrin verified NAV, pause state and corporate actions. If a check blocks, `/api/swap/build` refuses.
+- **`/proof?tx=`** gives a shareable card for a real Builder Code fill, scored against fair at that block (`/api/proof`, `/api/proof/card.png`, with X/OG tags).
+- **MCP** adds `get_net_quote`, `get_trade_checks`, `get_market_session`, `get_after_hours` and `get_proof`.
+- **`/treasury`** (`/api/treasury`) shows USDC inflows to `X402_PAY_TO`, read from chain and tagged x402 by settlement tx, plus balances at fair. The next stock buy is a **plan only**: it needs the owner's go and a treasury signer, and nothing is ever executed by the server.
+- **Alerts** open Fair Swap pre-filled (`from=alert`), showing what fired next to the live quote.
+- **`/paper-lp`** (`/api/paper-lp`) is a public paper LP ledger and a live step of the LP sim accounting. No real money. Ranges are hidden when private parameters are used.
+- Demo script: `docs/LOOM_SCRIPT.md`.
+
 ## Built during the season (for judges)
 All code in this repo was written from 2026-11-30 onward for Stocks Maxxing. Two pieces were adapted from the author's earlier private research code, and nothing else was reused: the Hyperliquid info-API patterns and the US market-hours check (from an HIP-3 funding monitor), and the PREREG / bootstrap evaluation pattern. See `docs/BUILD_LOG.md`.
 
