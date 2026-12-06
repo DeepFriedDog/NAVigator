@@ -44,7 +44,7 @@ export function events(h: HistLike, symbol: string, bps: number, origin: string,
       const gap = ((r.dex - r.fair) / r.fair) * 1e4;
       if (r.t - lastT > 30 * 60_000) armed = true; // data gap: re-arm
       lastT = r.t;
-      if (armed && gap <= -bps) { if (r.t >= sinceMs) out.push({ symbol: s, t: r.t, gapBps: Math.round(gap * 10) / 10, pool: r.dex, fair: r.fair, url: swapLink(origin, s, "buy") }); armed = false; }
+      if (armed && gap <= -bps) { if (r.t >= sinceMs) out.push({ symbol: s, t: r.t, gapBps: Math.round(gap * 10) / 10, pool: r.dex, fair: r.fair, url: `${origin}/swap?symbol=${encodeURIComponent(s)}&from=alert&at=${r.t}&gap=${Math.round(gap * 10) / 10}&side=buy` }); armed = false; }
       else if (!armed && gap > -bps / 2) armed = true;
     }
   }

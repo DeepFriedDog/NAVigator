@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0A0D13" />
+<title>NAVigator · Paper LP</title>
+<meta name="description" content="Public paper-LP ledger: a simulated fair-centred Aerodrome Slipstream position per pool, hedged on Hyperliquid, after every cost. No real money." />
+<link rel="icon" href="data:image/svg+xml,<svg width='26' height='26' viewBox='0 0 26 26' aria-hidden='true'><rect x='1' y='1' width='24' height='24' rx='7' fill='%2318202C' stroke='%233A4558'/><path d='M5 15.5h16' stroke='%23E9EDF3' stroke-width='1.6' stroke-linecap='round'/><path d='M13 5.5l3.2 8.2h-6.4z' fill='%234C8DFF'/><circle cx='13' cy='15.5' r='1.9' fill='%23E9EDF3'/></svg>" />
+<link rel="stylesheet" href="/tokens.css" />
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/afterhours">After hours</a><a href="/alerts">Alerts</a><a href="/paper">Paper trading</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<div class="pagehead"><h1>Paper LP</h1><p>A simulated liquidity position per pool, centred on fair value and hedged on Hyperliquid, marked live after every cost. No real money, no orders.</p></div>
+<div class="grid3" id="grid"><div class="full kpis"><section class="card"><div class="skel" style="height:44px"></div></section><section class="card"><div class="skel" style="height:44px"></div></section><section class="card"><div class="skel" style="height:44px"></div></section></div></div>
+
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/afterhours">After hours</a> · <a href="/proof">Proof</a> · <a href="/paper">Paper trading</a> · <a href="/paper-lp">Paper LP</a> · <a href="/treasury">Treasury</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
+<script src="/ui.js"></script>
+<script src="/ui.js"></script>
+<script>
+async function chip() { try { const l = await fetch("/api/latest").then(r => r.json()); const s = l.snapshot; if (s) setStatus(`${String(l.source).startsWith("live") ? "Live" : "Demo data"} · ${sessionShort(s)}`, `Base block ${s.block.toLocaleString()} · ${s.sessionLabel || ""}`, s.tsMs); } catch { } }
+const sgn = (x, d = 2) => x == null ? "–" : (x >= 0 ? "+" : "−") + "$" + fmt(Math.abs(x), d);
+async function load() {
+  chip();
+  let s; try { s = await fetch("/api/paper-lp").then(r => r.json()); } catch (e) { $("grid").innerHTML = `<div class="banner bad full">⚠ Couldn't load the ledger: ${esc(e)}</div>`; return; }
+  const when = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const b = s.books || [];
+  const rows = b.map(x => `<tr><td data-label="Pool">${esc(x.symbol)} ${x.inRangeNow ? '<span class="pill ok">in range</span>' : '<span class="pill warn">out of range</span>'}</td><td class="r n" data-label="Capital">$${fmt(x.capitalUsd, 0)}</td><td class="r n" data-label="Fees">${sgn(x.fees)}</td><td class="r n" data-label="LP mark (IL incl.)">${sgn(x.lpMtm)}</td><td class="r n" data-label="Hedge + funding">${sgn(x.hedgePnl + x.funding)}</td><td class="r n" data-label="Costs">${sgn(-(x.costs.hedgeFees + x.costs.gas + x.costs.rebalanceSwap))}</td><td class="r n" data-label="Net"><b>${sgn(x.netUsd)}</b></td><td class="r n" data-label="Swaps in range">${fmt(x.swapsInRange, 0)} / ${fmt(x.swapsSeen, 0)}</td><td class="r n" data-label="Recentres">${fmt(x.rebalances, 0)}</td></tr>`).join("");
+  const sess = b.map(x => ["open", "off"].map(k => { const v = x.sessions[k]; return `<tr><td data-label="Pool">${esc(x.symbol)}</td><td data-label="Session">${k === "open" ? "US market open" : "Off-hours + closed"}</td><td class="r n" data-label="Volume">$${fmt(v.volumeUsd, 0)}</td><td class="r n" data-label="Fees">${sgn(v.fees)}</td><td class="r n" data-label="Net">${sgn(v.net)}</td></tr>`; }).join("")).join("");
+  const days = (s.daily || []).slice(-14).reverse().map(d => `<tr><td data-label="Day (UTC)">${esc(d.day)}</td><td class="r n" data-label="Net">${sgn(d.netUsd)}</td><td class="sub" data-label="By pool">${Object.entries(d.bySymbol).map(([k, v]) => `${esc(k)} ${sgn(v)}`).join(" · ")}</td></tr>`).join("");
+  const ev = (s.events || []).slice(0, 20).map(e => `<tr><td data-label="Time">${when(e.t)}</td><td data-label="Pool">${esc(e.symbol)}</td><td data-label="Event">${e.kind === "open" ? "Opened" : "Recentred"} · ${esc(e.why)}</td><td class="r n" data-label="Range">${e.lower != null ? `$${fmt(e.lower)} – $${fmt(e.upper)}` : "–"}</td><td class="r n" data-label="Cost">${sgn(-e.costUsd)}</td></tr>`).join("");
+  $("grid").innerHTML = `
+   <div class="banner warn full" style="margin:0">Paper trading, no real money. No orders are sent and no keys exist. ${esc(s.strategy)}.</div>
+   <div class="full kpis"><section class="card"><div class="cap">Paper capital</div><div class="kpi">$${fmt(s.totals.capitalUsd, 0)}</div><div class="sub">since ${new Date(s.startedAt).toLocaleDateString()}</div></section>
+   <section class="card"><div class="cap">Net PnL after all costs</div><div class="kpi">${sgn(s.totals.netUsd)}</div><div class="sub">${s.totals.netPct == null ? "" : (s.totals.netPct >= 0 ? "+" : "") + fmt(s.totals.netPct, 2) + "%"}</div></section>
+   <section class="card"><div class="cap">Pools</div><div class="kpi">${b.length}</div><div class="sub">${b.filter(x => x.inRangeNow).length} in range now</div></section></div>
+   <section class="card full"><h2>Ledger by pool</h2>${rows ? `<table class="stack"><thead><tr><th>Pool</th><th class="r">Capital</th><th class="r">Fees</th><th class="r">LP mark (IL incl.)</th><th class="r">Hedge + funding</th><th class="r">Costs</th><th class="r">Net</th><th class="r">Swaps in range</th><th class="r">Recentres</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty"><b>Starting.</b><span class="sub">The first paper positions open on the next live snapshot with a fresh fair value.</span></div>'}</section>
+   ${sess ? `<section class="card full"><h2>Market open vs off-hours</h2><table class="stack"><thead><tr><th>Pool</th><th>Session</th><th class="r">Pool volume seen</th><th class="r">Fees</th><th class="r">Net</th></tr></thead><tbody>${sess}</tbody></table></section>` : ""}
+   ${days ? `<section class="card full"><h2>Daily</h2><table class="stack"><thead><tr><th>Day (UTC)</th><th class="r">Net</th><th>By pool</th></tr></thead><tbody>${days}</tbody></table></section>` : ""}
+   ${ev ? `<section class="card full"><h2>Range log</h2><table class="stack"><thead><tr><th>Time (local)</th><th>Pool</th><th>Event</th><th class="r">Range</th><th class="r">Cost</th></tr></thead><tbody>${ev}</tbody></table></section>` : ""}
+   <section class="card full"><details class="more" style="border:0;margin:0"><summary>Method <span class="val">JSON: /api/paper-lp</span></summary><div class="body sub"><p style="margin:0">${esc(s.method)}</p></div></details></section>`;
+}
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>

@@ -4,6 +4,12 @@ import { quoteNet } from "../src/swap/net.js";
 import { tradeChecks } from "../src/partners/checks.js";
 import { proofOf, cardSvg } from "../src/proof/card.js";
 import { handleMcpAsync } from "../src/api/mcp.js";
+import { nextBuyPlan } from "../src/treasury/treasury.js";
+import { PaperLp } from "../src/paper/lp-ledger.js";
+import { loadConfig } from "../src/config.js";
+import osx from "node:os";
+import fsy from "node:fs";
+import pathy from "node:path";
 let fails = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) fails++; };
 
 ok(phaseOf("weekend") === "closed" && phaseOf("holiday") === "closed" && phaseOf("extended") === "off-hours" && phaseOf("regular") === "open", "phaseOf maps feed sessions");
@@ -53,4 +59,19 @@ ok((await call("get_net_quote", { symbol: "nvda" })).isError === true, "MCP get_
 ok((await call("get_trade_checks", { symbol: "ZZZ" })).isError === true, "MCP get_trade_checks unknown symbol");
 const tl = (await handleMcpAsync({ jsonrpc: "2.0", id: 2, method: "tools/list" }, mctx as any)).json.result.tools.map((t: any) => t.name);
 ok(["get_net_quote", "get_trade_checks", "get_market_session", "get_after_hours", "get_proof", "get_gap"].every((x) => tl.includes(x)), "MCP tools/list has the new tools");
+// treasury plan: never automatic; picks the best exact buy vs fair; waits below the minimum
+const plan = nextBuyPlan(10, { A: { netBps: -5, execGapBps: -12 }, B: { netBps: -1, execGapBps: -3 }, C: { netBps: 0, execGapBps: -50, skip: "UNIT_MISMATCH" } }, 25, "https://x");
+ok(plan.candidate?.symbol === "A" && plan.status.startsWith("accumulating") && plan.needs.length === 2, "treasury plan: best exact buy, skips flagged, waits below min, lists what it needs");
+ok(nextBuyPlan(30, {}, 25, "https://x").status.startsWith("ready") && nextBuyPlan(30, {}, 25, "https://x").candidate === null, "treasury plan: ready only says ready; no candidate without edges");
+// paper LP: opens on a fresh fair, books fees for in-range swaps, persists
+const cfgT = loadConfig(); const dirT = fsy.mkdtempSync(pathy.join(osx.tmpdir(), "plp-"));
+const lp = new PaperLp(cfgT, dirT, ["NVDAc"]);
+const pm = { dec0: 6, dec1: 18, stockIsToken1: true, feePips: 300, tickSpacing: 1 };
+const sn = (ts: number, swaps: any[] = []) => ({ tsMs: ts, marketOpen: false, names: [{ symbol: "NVDAc", dexMid: 157, multiplier: 1, poolMeta: pm, fair: { price: 157 }, hl: { mid: 157, funding: 0 }, sigmaAnn: 0.4, swaps }] });
+lp.step(sn(1_000_000));
+const s1: any = lp.summary(true);
+ok(s1.books[0]?.rebalances === 1 && s1.events[0]?.kind === "open" && s1.books[0].capitalUsd === cfgT.sim.capitalUsd, "paper LP opens one fair-centred position with the sim capital");
+lp.step(sn(1_000_000));
+ok((lp.summary(true) as any).books[0].rebalances === 1, "paper LP: same snapshot twice is a no-op");
+ok(fsy.existsSync(pathy.join(dirT, "paper-lp", "state.json")) && new PaperLp(cfgT, dirT, ["NVDAc"]).st.books.NVDAc?.acc.rebalances === 1, "paper LP state persists across restarts");
 console.log(fails ? `\n${fails} failed` : "\nall passed"); process.exit(fails ? 1 : 0);

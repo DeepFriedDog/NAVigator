@@ -9,7 +9,7 @@ import http from "node:http";
 import geoip from "geoip-country";
 import fs from "node:fs";
 import path from "node:path";
-import { DATA_DIR, PERSIST_DIR, ROOT, loadConfig, strategySource } from "../config.js";
+import { DATA_DIR, PERSIST_DIR, ROOT, loadConfig, lpNames, strategySource } from "../config.js";
 import { Collector, type Snapshot } from "../recorder/collector.js";
 import { readJson } from "../util.js";
 import { builderCode, dataSuffix } from "../attribution/builderCode.js";
@@ -29,6 +29,8 @@ import { afterHoursBoard, sessionBadge } from "../proof/afterhours.js";
 import { quoteNet } from "../swap/net.js";
 import { tradeChecks } from "../partners/checks.js";
 import { cardPng, cardSvg, proofOf } from "../proof/card.js";
+import { PaperLp } from "../paper/lp-ledger.js";
+import { Treasury, nextBuyPlan } from "../treasury/treasury.js";
 import { hip3TakerBps } from "../paper/costs.js";
 
 const cfg = loadConfig();
@@ -69,6 +71,14 @@ const paper = new PaperEngine(PERSIST_DIR, PP, {
   hlMeta: async () => { const d: any = await hlPost({ type: "meta", dex: cfg.names[0]?.hlCoin?.split(":")[0] ?? "xyz" }); return Object.fromEntries((d?.universe ?? []).map((u: any) => [u.name, { deployerFeeScale: Number(u.deployerFeeScale ?? 1), growthMode: u.growthMode === "enabled" }])); },
 });
 if (LIVE && process.env.PAPER_ENABLED !== "0") paper.start();
+// 9. Public paper-LP ledger: steps the LP sim accounting on every live snapshot (no orders, no keys)
+const paperLp = new PaperLp(cfg, PERSIST_DIR, lpNames(cfg).map((n) => n.symbol));
+if (LIVE && process.env.PAPER_LP !== "0") setInterval(() => { try { paperLp.step(liveSnap()); } catch (e) { console.error("paper-lp", e); } }, POLL).unref();
+// 7. x402 treasury, read from chain (USDC inflows to payTo + balances); a buy plan only, never a buy
+const tokenDec = (sym: string) => { const n = current().snap?.names?.find((x: any) => x.symbol === sym); return n ? (n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0) : 18; };
+const treasury = X402.payTo ? new Treasury(rpc as any, cfg.swap.usdc, X402.payTo, PERSIST_DIR, Number(process.env.TREASURY_START_BLOCK || 64_630_000)) : null;
+if (treasury && process.env.TREASURY_SCAN !== "0") { const loop = async () => { await treasury.sync((current().snap?.names ?? []).map((n: any) => ({ symbol: n.symbol, token: n.token }))); setTimeout(loop, 10 * 60_000); }; setTimeout(loop, 30_000); }
+const TREASURY_MIN_BUY = Number(process.env.TREASURY_MIN_BUY_USD || 25);
 // Hyperliquid L2 book for the quote's hedged net edge; cached 10 s per coin so quotes never hammer HL
 const bookCache = new Map<string, { t: number; v: Promise<{ bids: { px: number; sz: number }[]; asks: { px: number; sz: number }[] } | null> }>();
 function hlBook(coin: string) {
@@ -239,6 +249,7 @@ http.createServer(async (req, res) => {
     if (g.kind === "paid") {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      try { treasury?.noteSettled(st.response, Number(X402.amount) / 1e6); } catch { }
       return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
     }
     return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
@@ -275,7 +286,7 @@ http.createServer(async (req, res) => {
     const sub = alerts.get(am[1]);
     if (!sub) return sendX(res, 404, JSON.stringify({ error: "no such alert" }));
     if (req.method === "DELETE") { alerts.remove(sub.id); return sendX(res, 200, JSON.stringify({ deleted: true })); }
-    const ev = netEvents(paper.series, sub.symbol, sub.bps).map((e) => ({ ...e, url: `${origin(req)}/swap?symbol=${e.symbol}&side=buy&amount=${paper.p.notionalUsd}` }));
+    const ev = netEvents(paper.series, sub.symbol, sub.bps).map((e) => ({ ...e, url: `${origin(req)}/swap?symbol=${e.symbol}&side=buy&amount=${paper.p.notionalUsd}&from=alert&at=${e.t}&net=${e.netBps}${e.rawGapBps != null ? `&gap=${e.rawGapBps}` : ""}` }));
     if (am[2]) return sendX(res, 200, netAtom(`${origin(req)}/alerts/${sub.id}.xml`, `NAVigator: ${sub.symbol === "*" ? "any stock" : sub.symbol} net edge > ${sub.bps} bps for a $${paper.p.notionalUsd} buy`, ev, paper.p.notionalUsd), {}, "application/atom+xml; charset=utf-8");
     return sendX(res, 200, JSON.stringify({ ...sub, feed: `${origin(req)}/alerts/${sub.id}.xml`, events: ev }));
   }
@@ -287,7 +298,7 @@ http.createServer(async (req, res) => {
     const known = sym === "*" ? "*" : cfg.names.find((x) => x.symbol.toLowerCase() === sym.toLowerCase())?.symbol;
     if (!known) return sendX(res, 404, JSON.stringify({ error: "unknown symbol" }));
     if (raw) return sendX(res, 200, JSON.stringify({ basis: "raw", label: "Raw mid-price gaps, BEFORE pool fee, price impact, exit and hedge costs. Not a tradable signal.", symbol: known, bps, events: alertEvents(store, known, bps, origin(req)) }));
-    const ev = netEvents(paper.series, known, bps).map((e) => ({ ...e, url: `${origin(req)}/swap?symbol=${e.symbol}&side=buy&amount=${paper.p.notionalUsd}` }));
+    const ev = netEvents(paper.series, known, bps).map((e) => ({ ...e, url: `${origin(req)}/swap?symbol=${e.symbol}&side=buy&amount=${paper.p.notionalUsd}&from=alert&at=${e.t}&net=${e.netBps}${e.rawGapBps != null ? `&gap=${e.rawGapBps}` : ""}` }));
     if (url.pathname.endsWith(".xml")) return sendX(res, 200, netAtom(`${origin(req)}/alerts/feed.xml?symbol=${known}&bps=${bps}`, `NAVigator: ${known === "*" ? "any stock" : known} net edge > ${bps} bps for a $${paper.p.notionalUsd} buy`, ev, paper.p.notionalUsd), {}, "application/atom+xml; charset=utf-8");
     return sendX(res, 200, JSON.stringify({ basis: "net", label: `Net edge for a $${paper.p.notionalUsd} buy after pool fee, price impact, exit swap, Hyperliquid hedge (taker fee + spread, open and close) and gas`, trackingSince: paper.series[0] ? new Date(paper.series[0].t).toISOString() : null, symbol: known, bps, subscriptions: alerts.count(), events: ev }));
   }
@@ -338,6 +349,12 @@ http.createServer(async (req, res) => {
     const html = fs.readFileSync(path.join(PUB, "proof.html"), "utf8").replaceAll("{{OG_TITLE}}", esc(og.title)).replaceAll("{{OG_DESC}}", esc(og.desc)).replaceAll("{{OG_IMAGE}}", esc(og.img)).replaceAll("{{OG_URL}}", esc(`${o}/proof${f && tx ? "?tx=" + f.tx : ""}`));
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); return void res.end(html);
   }
+  if (url.pathname === "/api/treasury") {
+    if (!treasury) return sendX(res, 200, JSON.stringify({ enabled: false, reason: "x402 payTo not configured" }));
+    const s = treasury.summary(current().snap, tokenDec);
+    return sendX(res, 200, JSON.stringify({ enabled: true, label: "x402 revenue → stock treasury (read from chain)", ...s, plan: nextBuyPlan(s.holdings?.usdc ?? 0, paper.edges as any, TREASURY_MIN_BUY, origin(req)), price: paymentInfo(X402) }));
+  }
+  if (url.pathname === "/api/paper-lp") { const pub = strategySource().kind === "example"; const s: any = paperLp.summary(pub); if (!pub) s.books.forEach((b: any) => { b.range = null; }); if (!pub) s.events = s.events.map((e: any) => ({ t: e.t, symbol: e.symbol, kind: e.kind, costUsd: e.costUsd, why: e.why })); return sendX(res, 200, JSON.stringify(s)); }
   if (url.pathname === "/api/session") return sendX(res, 200, JSON.stringify(sessionBadge(current().snap)));
   if (url.pathname === "/api/afterhours") {
     const days = Math.min(14, Math.max(1, Number(url.searchParams.get("days") ?? 7)));
@@ -349,7 +366,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === "/api/meta") {
     return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
-  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html", "/afterhours": "afterhours.html" };
+  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html", "/afterhours": "afterhours.html", "/treasury": "treasury.html", "/paper-lp": "paper-lp.html" };
   if (url.pathname === "/skill.md" || url.pathname === "/skills/navigator/SKILL.md") { const f = path.join(ROOT, "skills", "navigator", "SKILL.md"); if (fs.existsSync(f)) return sendX(res, 200, fs.readFileSync(f, "utf8"), {}, "text/markdown; charset=utf-8"); }
   const file = pages[url.pathname] ?? url.pathname.slice(1);
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));

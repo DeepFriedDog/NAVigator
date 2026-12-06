@@ -16,6 +16,7 @@
 <div class="banner warn" id="corp" role="note" style="display:none;margin-bottom:var(--s-4)"></div>
 <div class="banner warn" id="disabled" style="display:none;margin-bottom:var(--s-4)"></div>
 <div class="banner" id="closedMode" role="note" style="display:none;margin-bottom:var(--s-4)"></div>
+<div class="banner" id="fromAlert" role="note" style="display:none;margin-bottom:var(--s-4)"></div>
 <div class="layout">
 <div class="col">
   <div id="markets" role="radiogroup" aria-label="Token"></div>
@@ -73,7 +74,7 @@
 </aside>
 </div>
 
-<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/afterhours">After hours</a> · <a href="/proof">Proof</a> · <a href="/paper">Paper trading</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/afterhours">After hours</a> · <a href="/proof">Proof</a> · <a href="/paper">Paper trading</a> · <a href="/paper-lp">Paper LP</a> · <a href="/treasury">Treasury</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
 <nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap" class="on" aria-current="page"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
 <script src="/ui.js"></script>
 <script>
@@ -123,7 +124,7 @@ async function loadMarkets() {
     ? (n.fair.reason || n.fair.label || "markets closed, NAV held") + ` · source ${n?.fair.source ?? ""}`
     : `Fair value = Hyperliquid HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × share multiplier (${sessionShort(snap)}) · source ${n?.fair.source ?? ""}`;
   $("alertFeedLink").href = `/alerts?symbol=${encodeURIComponent(sym)}`;
-  renderClosed(n);
+  renderClosed(n); renderFromAlert();
   renderPartners(); renderEdge(); checkAlert();
 }
 // ---- closed-hours mode: US exchanges shut, pool + Hyperliquid perp still trade (builds on the 'markets closed, NAV held' fair label) ----
@@ -137,6 +138,16 @@ function renderClosed(n) {
     : `<b>No fair value for ${esc(sym)} right now</b>${n?.fair?.reason ? `: ${esc(n.fair.reason)}` : ""}. You can still see the pool quote, but there is nothing to compare it with.`;
   el.className = `banner ${n?.fair?.price != null ? "" : "warn"}`;
   el.innerHTML = `<b style="color:var(--c-text)">◐ Markets closed mode.</b> ${why} ${fairTxt} <a href="/afterhours">After-hours proof board →</a>`;
+  el.style.display = "block";
+}
+// ---- opened from an alert: show what fired, next to the live quote ----
+function renderFromAlert() {
+  const el = $("fromAlert"); if (!el || QS.get("from") !== "alert" || QS.get("symbol") !== sym) { if (el) el.style.display = "none"; return; }
+  const at = Number(QS.get("at")), net = QS.get("net"), gap = QS.get("gap");
+  const ago = at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null;
+  const then = net != null ? `net ${Number(net) >= 0 ? "+" : "−"}${fmt(Math.abs(Number(net)), 1)} bps for $${esc(QS.get("amount") || "1000")} after all costs` : gap != null ? `pool ${fmt(Math.abs(Number(gap)), 1)} bps ${Number(gap) < 0 ? "below" : "above"} fair (mid, before costs)` : "";
+  const live = lastQuote?.net?.allInVsFairBps != null && lastQuote.symbol === sym ? ` Your live quote now: ${vsB(lastQuote.net.allInVsFairBps)} all-in.` : "";
+  el.innerHTML = `<b style="color:var(--c-text)">From your alert</b>${ago != null ? ` ${ago < 1 ? "just now" : ago < 120 ? ago + " min ago" : Math.round(ago / 60) + " h ago"}` : ""}: ${esc(sym)} ${then}. Prefilled below; prices move, so check the live quote.${live}`;
   el.style.display = "block";
 }
 function pick(s) { sym = s; lastQuote = null; history.replaceState(null, "", `?symbol=${sym}`); loadMarkets(); setSide(side, true); }
@@ -194,7 +205,7 @@ async function requote() {
   const bal = $("bal");
   if (r.wallet) { bal.textContent = `${r.wallet.enough ? "" : "⚠ "}Balance ${fmt(r.wallet.balanceInHuman, side === "buy" ? 2 : 6)} ${side === "buy" ? "USDC" : sym}`; bal.classList.toggle("bad", !r.wallet.enough); }
   else { bal.textContent = ""; bal.classList.remove("bad"); }
-  renderEdge(); updateGo();
+  renderEdge(); updateGo(); renderFromAlert();
 }
 
 // ---- net edge: pool fee + impact + gas vs fair, worst case at the slippage floor, hedged round trip (same math as /paper) ----
