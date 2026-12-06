@@ -115,6 +115,13 @@ const before = pb.corporate("0xABC", 157, 45, new Date("2026-12-01T12:00:00Z"));
 ok(before?.pendingNow === false && before.pendingBps === 15.9, "dividend: announced, ~15.9 bps of a $157 token");
 ok(during?.pendingNow === true, "dividend: after record date, before multiplier change => pending (fair understated)");
 ok(after === null, "dividend: gone once the multiplier date passed");
+// keldrin: overdue (late, not applied) stays visible until the multiplier changes; navs() + attribution + tag
+pb.c.events = [{ token: "0xabc", ticker: "NVDAc", type: "dividend", status: "late", perShare: 0.25, recordDate: "2026-12-02", payableDate: "2026-12-23", expectedAdjustmentDate: "2026-12-23", secUrl: null, quoted: null, description: null, adjustedAt: null }];
+ok(pb.corporate("0xabc", 157, 45, new Date("2026-12-28T12:00:00Z"))?.status === "late", "dividend: overdue record stays visible");
+pb.c.navs = { "0xabc": { roundId: "36893488147419105462", nav: 134.08, updatedAt: "2026-12-04T23:01:48.000Z", ageSecAtRead: 100, readAt: null, staleness: "expected_closed", extended: "expected_quiet", dexPremiumPct: 5.5, gapReflectsMarketClosure: true } };
+pb.c.kel["0xabc"] = { status: "review_required", pass: 6, fail: 0, review: 2, unknown: 0, reasons: [{ check: "market_session", result: "review" }, { check: "nav_dex_gap", result: "review" }], checkedAt: new Date().toISOString(), url: "https://usekeldrin.co/x" };
+const kb = pb.badges("0xABC", 157) as any;
+ok(kb.keldrin.nav?.roundId === "36893488147419105462" && kb.keldrin.nav.attribution.startsWith("Official NAV: Chainlink") && kb.keldrin.corporateActionsAttribution.includes("verified by keldrin"), "keldrin badge: NAV round + attribution wording");
 
 // fills
 ok(score("buy", 157.0, 157.05) > 0 && score("sell", 157.0, 157.05) < 0, "fill score: + = better than fair");

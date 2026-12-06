@@ -30,7 +30,7 @@ Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key. `/a
   "flags": [], "paused": false, "session": "regular", "block": 64739949, "timestamp": "2026-12-01T15:19:06.159Z",
   "swapUrl": "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy",
   "sources": [ { "name": "Hyperliquid HIP-3 (trade.xyz)", "url": "..." }, "..." ],
-  "partners": { "proofOfStock": { "listed": true, "via": "via Proof of Stock" }, "keldrin": { "status": "all_checks_passed", "via": "via keldrin" } },
+  "partners": { "proofOfStock": { "listed": true, "via": "via Proof of Stock" }, "keldrin": { "status": "all_checks_passed", "via": "via keldrin", "reasons": [], "nav": { "roundId": "36893…", "nav": 157.67, "staleness": "fresh", "attribution": "Official NAV: Chainlink, feed and rounds independently verified by keldrin" } } },
   "payments": { "status": "live", "priceUsd": 0.001, "network": "eip155:8453" }
 }
 ```
