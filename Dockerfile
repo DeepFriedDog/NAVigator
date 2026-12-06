@@ -7,6 +7,7 @@ COPY tsconfig.json ./
 COPY config ./config
 COPY src ./src
 COPY skills ./skills
+COPY assets ./assets
 COPY data/demo ./data/demo
 ENV NODE_ENV=production LIVE_COLLECT=1 DASH_POLL_SECONDS=30
 EXPOSE 8787

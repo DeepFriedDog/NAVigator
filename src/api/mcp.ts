@@ -11,10 +11,16 @@ export const TOOLS = [
   { name: "get_fair_value", title: "Fair value of a tokenized stock", description: "Fair value (Hyperliquid HIP-3 perp x Coinbase share multiplier), Aerodrome pool price, gap in bps, issuer NAV, upcoming corporate action and sources for one Coinbase tokenized stock on Base.", inputSchema: { type: "object", properties: { symbol: SYM }, required: ["symbol"] }, annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "get_gap", title: "Is it cheap right now?", description: "Pool price vs fair value in bps (negative = pool below fair = cheap to buy) for one symbol, or for every supported stock sorted from cheapest when symbol is omitted.", inputSchema: { type: "object", properties: { symbol: SYM, limit: { type: "number", description: "max rows when listing (default 10)" } } }, annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "get_swap_link", title: "Fair Swap link", description: "A one-click NAVigator Fair Swap link (Aerodrome, Base) prefilled with symbol, side and amount. The user reviews the live quote vs fair value and signs in their own wallet. Nothing is executed by this tool.", inputSchema: { type: "object", properties: { symbol: SYM, side: { type: "string", enum: ["buy", "sell"] }, amount: { type: "number", description: "USDC to spend when buying, tokens when selling" } }, required: ["symbol"] }, annotations: { readOnlyHint: true } },
+  { name: "get_net_quote", title: "Net quote for a size", description: "Exact Aerodrome quote for a size, and what it costs vs fair value after the pool fee, price impact and Base gas (all-in), the worst case at the slippage floor, and for buys the hedged round trip (Hyperliquid perp short + unwind). Also the market session and the independent token checks. Read-only; nothing is executed.", inputSchema: { type: "object", properties: { symbol: SYM, side: { type: "string", enum: ["buy", "sell"] }, amount: { type: "number", description: "USDC to spend when buying, tokens when selling" } }, required: ["symbol", "amount"] }, annotations: { readOnlyHint: true, openWorldHint: true } },
+  { name: "get_trade_checks", title: "Is this token safe to trade?", description: "Independent checks used inside Fair Swap quotes: issuer list and look-alike check (Proof of Stock), keldrin identity / issuance / NAV-feed checks, pause state, corporate actions. verdict ok / warn / block (block = Fair Swap refuses to build the swap).", inputSchema: { type: "object", properties: { symbol: SYM }, required: ["symbol"] }, annotations: { readOnlyHint: true, openWorldHint: true } },
+  { name: "get_market_session", title: "Are US markets open?", description: "Current US equity session (open / off-hours / closed) and what NAVigator's fair value is based on in this session. The pools trade 24/7; when markets are closed fair = Hyperliquid HIP-3 mid x multiplier and the official NAV holds its last print.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "get_after_hours", title: "After-hours proof board", description: "What happened while US markets were closed: Fair Swaps made after hours scored vs fair (from chain), how tightly each pool tracked fair, the live closed-hours gaps, paper-ledger closed-session stats.", inputSchema: { type: "object", properties: { days: { type: "number", description: "look-back in days, 1-14 (default 7)" } } }, annotations: { readOnlyHint: true, openWorldHint: true } },
+  { name: "get_proof", title: "Proof card for a Fair Swap", description: "Onchain-scored Fair Swap fills with a shareable proof line ('Bought NVDAc 12.4 bps below fair, markets closed'), a PNG card URL and a proof page URL. Pass tx for one fill.", inputSchema: { type: "object", properties: { tx: { type: "string", description: "transaction hash (optional)" } } }, annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "list_stocks", title: "Supported stocks", description: "Every tokenized stock NAVigator quotes, with token and pool addresses.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
 ];
 
-export interface McpCtx { snap: () => any; origin: string; corporate: (n: any) => CorporateHint | null; badges: (n: any) => any }
+export interface McpExt { quote: (a: { symbol: string; side: string; amount: number }) => Promise<any>; checks: (n: any) => any; session: () => any; afterHours: (days: number) => any; proof: (tx?: string) => any }
+export interface McpCtx { snap: () => any; origin: string; corporate: (n: any) => CorporateHint | null; badges: (n: any) => any; ext?: McpExt }
 type Rpc = { jsonrpc: "2.0"; id?: string | number | null; method: string; params?: any };
 const ok = (id: any, result: any) => ({ jsonrpc: "2.0", id, result });
 const err = (id: any, code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
@@ -56,4 +62,24 @@ export function handleMcp(body: any, c: McpCtx): { status: number; json?: any } 
     case "prompts/list": return { status: 200, json: ok(m.id, { prompts: [] }) };
     default: return { status: 200, json: err(m.id, -32601, `method not found: ${m.method.slice(0, 40)}`) };
   }
+}
+
+/** Same as handleMcp, plus the tools that need server state or async I/O (net quote, checks, session, after hours, proof). */
+export async function handleMcpAsync(body: any, c: McpCtx): Promise<{ status: number; json?: any }> {
+  const m = body as Rpc;
+  const name = m?.method === "tools/call" ? String(m.params?.name ?? "") : "";
+  if (!c.ext || !["get_net_quote", "get_trade_checks", "get_market_session", "get_after_hours", "get_proof"].includes(name) || Array.isArray(body) || m.id === undefined) return handleMcp(body, c);
+  const a = m.params?.arguments ?? {};
+  const done = (o: any, isError = false) => ({ status: 200, json: ok(m.id, text(o, isError)) });
+  try {
+    if (name === "get_market_session") return done(c.ext.session());
+    if (name === "get_after_hours") return done(c.ext.afterHours(Math.min(14, Math.max(1, Number(a.days) || 7))));
+    if (name === "get_proof") return done(c.ext.proof(typeof a.tx === "string" ? a.tx : undefined));
+    const snap = c.snap(); if (!snap) return done({ error: "live data not ready yet, retry in a few seconds" }, true);
+    const n = findName(snap, a?.symbol);
+    if (!n) return done({ error: `unknown symbol ${String(a?.symbol ?? "").slice(0, 20)}; call list_stocks` }, true);
+    if (name === "get_trade_checks") return done({ symbol: n.symbol, ...c.ext.checks(n) });
+    const amt = Number(a.amount); if (!(amt > 0)) return done({ error: "amount must be > 0" }, true);
+    return done(await c.ext.quote({ symbol: n.symbol, side: a.side === "sell" ? "sell" : "buy", amount: amt }));
+  } catch (e: any) { return done({ error: String(e?.shortMessage ?? e?.message ?? e).slice(0, 200) }, true); }
 }

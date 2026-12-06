@@ -20,13 +20,15 @@ import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
 import { fairPayload, findName, gapRow } from "../api/fair.js";
 import { b64, checkFacilitator, gate, paymentInfo, x402Config, type FacilitatorStatus } from "../api/x402.js";
-import { handleMcp, TOOLS } from "../api/mcp.js";
+import { handleMcpAsync, TOOLS } from "../api/mcp.js";
 import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/alerts.js";
 import { PaperEngine, netEvents, paperParams } from "../paper/engine.js";
 import { PartnerBadges } from "../partners/badges.js";
 import { Fills } from "../stats/fills.js";
 import { afterHoursBoard, sessionBadge } from "../proof/afterhours.js";
 import { quoteNet } from "../swap/net.js";
+import { tradeChecks } from "../partners/checks.js";
+import { cardPng, cardSvg, proofOf } from "../proof/card.js";
 import { hip3TakerBps } from "../paper/costs.js";
 
 const cfg = loadConfig();
@@ -166,7 +168,8 @@ async function swapQuote(url: URL) {
   }
   const net = quoteNet({ side, usdIn, fair: n.fair, avgPx: q.avgPx, midBefore: q.midBefore, feeBps: (sn?.poolMeta?.feePips ?? 0) / 100, slippageBps: slip, gasUsdPerSwap: PP.gasUsdPerSwap, needsApproval: wallet ? (wallet as any).needsApproval : side === "buy", hedge });
   const closed = { ...sessionBadge(snap), fairLabel: sn?.fair?.label ?? null, fairReason: sn?.fair?.reason ?? null };
-  return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, net, session: closed, swapsEnabled: !!SUFFIX } };
+  const checks = tradeChecks(sn ? badgesOf(sn) : null, { paused: !!n.paused });
+  return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, net, session: closed, checks, swapsEnabled: !!SUFFIX } };
 }
 const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
 
@@ -198,6 +201,7 @@ http.createServer(async (req, res) => {
       const r = await swapQuote(url);
       if (url.pathname === "/api/swap/quote") return send(res, 200, JSON.stringify(r.body));
       if (!SUFFIX) return send(res, 403, JSON.stringify({ error: "swaps disabled: Builder Code not configured yet" }));
+      if (r.body.checks.verdict === "block") return send(res, 403, JSON.stringify({ error: `blocked by token checks: ${r.body.checks.blockReason}`, checks: r.body.checks }));
       if (url.searchParams.get("confirmNonUS") !== "1") return send(res, 400, JSON.stringify({ error: "confirm you are not a US person and accept the disclaimer" }));
       if (!isAddr(r.owner)) return send(res, 400, JSON.stringify({ error: "owner wallet address required" }));
       if (r.wallet && !r.wallet.enough) return send(res, 400, JSON.stringify({ error: "insufficient balance for this amount" }));
@@ -246,7 +250,14 @@ http.createServer(async (req, res) => {
     if (req.method !== "POST") return sendX(res, 405, JSON.stringify({ error: "method not allowed" }), { Allow: "POST" });
     if (over("mcp:" + ip, 60)) return sendX(res, 429, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "rate limited: 60 requests per minute" } }));
     let body: any; try { body = JSON.parse(await readBody(req)); } catch { return sendX(res, 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })); }
-    const r = handleMcp(body, { snap: liveSnap, origin: origin(req), corporate: corporateOf, badges: badgesOf });
+    const o = origin(req);
+    const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, ext: {
+      quote: async (a: any) => { const u = new URL(o + "/api/swap/quote"); u.searchParams.set("symbol", a.symbol); u.searchParams.set("side", a.side === "sell" ? "sell" : "buy"); u.searchParams.set("amount", String(a.amount)); const q = (await swapQuote(u)).body; return { symbol: q.symbol, side: q.side, fair: q.fair, avgPx: q.quote.avgPx, amountOut: q.quote.amountOutHuman, net: q.net, session: q.session, checks: q.checks, swapUrl: `${o}/swap?symbol=${encodeURIComponent(q.symbol)}&side=${q.side}&amount=${encodeURIComponent(String(a.amount))}` }; },
+      checks: (n: any) => tradeChecks(badgesOf(n), { paused: !!n.paused }),
+      session: () => sessionBadge(current().snap),
+      afterHours: (days: number) => { const { snap } = current(); const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows])); const ps: any = paper.summary(); const b = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days }); return { ...b, fills: { ...b.fills, rows: b.fills.rows.slice(0, 10) }, now: b.now.slice(0, 10), pools: b.pools.slice(0, 10) }; },
+      proof: (tx?: string) => { const all: any[] = fills ? fills.board(1000).fills : []; const rows = all.filter((f) => !tx || f.tx.toLowerCase() === tx.toLowerCase()).slice(0, 10).map((f) => ({ ...proofOf(f), url: `${o}/proof?tx=${f.tx}`, card: `${o}/api/proof/card.png?tx=${f.tx}` })); return { count: rows.length, rows }; },
+    } });
     return r.json ? sendX(res, r.status, JSON.stringify(r.json)) : sendX(res, r.status, "");
   }
   if (url.pathname === "/api/mcp/tools") return sendX(res, 200, JSON.stringify({ endpoint: origin(req) + "/mcp", transport: "streamable-http", tools: TOOLS }));
@@ -299,6 +310,33 @@ http.createServer(async (req, res) => {
     const { snap } = current();
     const plans = snap ? snap.names.map((n: any) => ({ symbol: n.symbol, ...buildMintPlan(cfg, n) })) : [];
     return send(res, 200, JSON.stringify({ dryRun: true, note: "Unsigned, unsent calldata the agent would submit; recipient is a placeholder; no key exists.", plans }));
+  }
+  // 5. Proof: share cards for real, onchain-scored Fair Swaps only
+  if (url.pathname === "/api/proof") {
+    const all = fills ? fills.board(1000).fills : [];
+    const tx = url.searchParams.get("tx")?.toLowerCase();
+    const rows = all.filter((f: any) => !tx || f.tx.toLowerCase() === tx).map((f: any) => { const pr = proofOf(f); return { ...pr, card: `${origin(req)}/api/proof/card.png?tx=${f.tx}`, url: `${origin(req)}/proof?tx=${f.tx}` }; });
+    if (tx && !rows.length) return sendX(res, 404, JSON.stringify({ error: "no scored Fair Swap with that tx yet (fills are scored a minute or two after they confirm)" }));
+    return sendX(res, 200, JSON.stringify({ count: rows.length, code: CODE, rows }));
+  }
+  if (url.pathname === "/api/proof/card.png") {
+    const tx = (url.searchParams.get("tx") ?? "").toLowerCase();
+    const f: any = fills?.board(1000).fills.find((x: any) => x.tx.toLowerCase() === tx);
+    if (!f) return sendX(res, 404, JSON.stringify({ error: "no scored Fair Swap with that tx" }));
+    if (over("card:" + ip, 30)) return sendX(res, 429, JSON.stringify({ error: "rate limited" }));
+    try { const png = await cardPng(cardSvg(proofOf(f), new URL(origin(req)).host), f.tx + ":" + f.bpsVsFair); res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "public, max-age=600", ...CORS }); return void res.end(png); }
+    catch (e: any) { return sendX(res, 500, JSON.stringify({ error: "card render failed: " + String(e?.message ?? e).slice(0, 120) })); }
+  }
+  if (url.pathname === "/proof") {
+    const tx = (url.searchParams.get("tx") ?? "").toLowerCase();
+    const all: any[] = fills ? fills.board(1000).fills : [];
+    const f = (/^0x[0-9a-f]{64}$/.test(tx) ? all.find((x) => x.tx.toLowerCase() === tx) : null) ?? all[0];
+    const o = origin(req), pr = f ? proofOf(f) : null;
+    const og = pr ? { title: `${pr.line} · NAVigator Fair Swap`, img: `${o}/api/proof/card.png?tx=${f.tx}`, desc: `Fill $${pr.px.toFixed(4)} vs fair $${pr.fair?.toFixed(4) ?? "–"} (Hyperliquid HIP-3 × multiplier), verified onchain on Base.` }
+      : { title: "NAVigator proof · Fair Swap fills vs fair value", img: `${o}/tonight-googlc.png`, desc: "Every Fair Swap scored against fair value at its block, verified onchain." };
+    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+    const html = fs.readFileSync(path.join(PUB, "proof.html"), "utf8").replaceAll("{{OG_TITLE}}", esc(og.title)).replaceAll("{{OG_DESC}}", esc(og.desc)).replaceAll("{{OG_IMAGE}}", esc(og.img)).replaceAll("{{OG_URL}}", esc(`${o}/proof${f && tx ? "?tx=" + f.tx : ""}`));
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); return void res.end(html);
   }
   if (url.pathname === "/api/session") return sendX(res, 200, JSON.stringify(sessionBadge(current().snap)));
   if (url.pathname === "/api/afterhours") {

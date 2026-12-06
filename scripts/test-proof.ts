@@ -1,6 +1,9 @@
 /** Unit tests for the after-hours board, session badge and the Fair Swap net-edge block. No I/O, no keys. npx tsx scripts/test-proof.ts */
 import { afterHoursBoard, phaseOf, sessionBadge } from "../src/proof/afterhours.js";
 import { quoteNet } from "../src/swap/net.js";
+import { tradeChecks } from "../src/partners/checks.js";
+import { proofOf, cardSvg } from "../src/proof/card.js";
+import { handleMcpAsync } from "../src/api/mcp.js";
 let fails = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) fails++; };
 
 ok(phaseOf("weekend") === "closed" && phaseOf("holiday") === "closed" && phaseOf("extended") === "off-hours" && phaseOf("regular") === "open", "phaseOf maps feed sessions");
@@ -25,4 +28,29 @@ const h = quoteNet({ side: "buy", usdIn: 1000, fair: 100, avgPx: 99, midBefore: 
   hedge: { tokensOut: 1000 / 99, sellBackUsd: (1000 / 99) * 98.9, multiplier: 1, book: { bids: [{ px: 99.95, sz: 100 }], asks: [{ px: 100.05, sz: 100 }] }, takerBps: 0.9 } });
 ok(h.hedgedRoundTrip?.hedged === true && h.hedgedRoundTrip.netBps > 0, "hedged round trip uses netEdge and is positive for a 1% gap");
 ok(quoteNet({ side: "buy", usdIn: 100, fair: null, avgPx: 1, midBefore: 1, feeBps: 3, slippageBps: 50, gasUsdPerSwap: 0.03, needsApproval: false }).allInVsFairBps === null, "no fair -> null, no verdict number");
+// token checks inside the quote
+const good = { proofOfStock: { listed: true, impostor: null, link: "l" }, keldrin: { status: "all_checks_passed", pass: 8, link: "k", nav: { staleness: "expected_closed", link: "n" } } };
+ok(tradeChecks(good).verdict === "ok", "checks: listed + all keldrin passed + NAV held as expected = ok");
+ok(tradeChecks({ ...good, proofOfStock: { listed: true, impostor: true } }).verdict === "block", "checks: impostor blocks");
+ok(tradeChecks({ ...good, proofOfStock: { listed: false } }).verdict === "block", "checks: not issuer-listed blocks");
+ok(tradeChecks(good, { paused: true }).blockReason?.includes("paused") === true, "checks: paused blocks");
+ok(tradeChecks({ ...good, keldrin: { status: "review_required", pass: 6, review: 2 } }).verdict === "warn", "checks: keldrin review warns, does not block");
+ok(tradeChecks({ ...good, keldrin: { status: "x", fail: 1, reasons: [{ check: "dex_gap", result: "fail" }] } }).items.find((i) => i.id === "keldrin")!.text.includes("dex gap"), "checks: keldrin failures named");
+ok(tradeChecks(null).verdict === "ok" && tradeChecks(null).items.every((i) => i.state === "unknown"), "checks: nothing loaded = unknown, not a false block");
+// proof card
+const pr = proofOf({ tx: "0x" + "ab".repeat(32), ts: sat, symbol: "NVDAc", side: "buy", usd: 5, px: 99, fair: 100, bpsVsFair: 12.4, wallet: "w" });
+ok(pr.line === "Bought NVDAc 12.4 bps below fair, markets closed" && pr.better, "proof line: buy below fair while closed");
+ok(proofOf({ ...pr, side: "sell", bpsVsFair: -3 }).headline === "Sold NVDAc 3.0 bps below fair", "proof line: a bad sell is labelled honestly");
+ok(proofOf({ ...pr, ts: tue }).when === "US market open" && cardSvg(pr, "h").includes("12.4 bps below fair"), "proof: session from fill time; card text");
+// async MCP tools
+const ext = { quote: async (a: any) => ({ symbol: a.symbol, amount: a.amount }), checks: () => ({ verdict: "ok" }), session: () => ({ phase: "closed" }), afterHours: (d: number) => ({ days: d }), proof: () => ({ count: 0 }) };
+const mctx = { snap: () => ({ names: [{ symbol: "NVDAc", token: "0x1" }] }), origin: "https://x", corporate: () => null, badges: () => ({}), ext };
+const call = async (name: string, args: any) => (await handleMcpAsync({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, mctx as any)).json.result;
+ok((await call("get_market_session", {})).structuredContent.phase === "closed", "MCP get_market_session");
+ok((await call("get_after_hours", { days: 99 })).structuredContent.days === 14, "MCP get_after_hours clamps days");
+ok((await call("get_net_quote", { symbol: "nvda", amount: 5 })).structuredContent.symbol === "NVDAc", "MCP get_net_quote resolves symbol");
+ok((await call("get_net_quote", { symbol: "nvda" })).isError === true, "MCP get_net_quote needs amount");
+ok((await call("get_trade_checks", { symbol: "ZZZ" })).isError === true, "MCP get_trade_checks unknown symbol");
+const tl = (await handleMcpAsync({ jsonrpc: "2.0", id: 2, method: "tools/list" }, mctx as any)).json.result.tools.map((t: any) => t.name);
+ok(["get_net_quote", "get_trade_checks", "get_market_session", "get_after_hours", "get_proof", "get_gap"].every((x) => tl.includes(x)), "MCP tools/list has the new tools");
 console.log(fails ? `\n${fails} failed` : "\nall passed"); process.exit(fails ? 1 : 0);

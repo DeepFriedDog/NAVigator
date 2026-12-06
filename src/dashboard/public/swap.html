@@ -73,7 +73,7 @@
 </aside>
 </div>
 
-<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/afterhours">After hours</a> · <a href="/paper">Paper trading</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/afterhours">After hours</a> · <a href="/proof">Proof</a> · <a href="/paper">Paper trading</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
 <nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap" class="on" aria-current="page"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
 <script src="/ui.js"></script>
 <script>
@@ -190,7 +190,7 @@ async function requote() {
    <tr><td>HIP-3 fair value</td><td>$${fmt(r.fair, 4)}</td></tr>
    <tr><td>Pool price vs fair</td><td><span class="dir ${dirCls(r.dexVsFairBps)}">${dirTxt(r.dexVsFairBps)}</span></td></tr>
    <tr><td>Price impact (incl. pool fee)</td><td>${fmt(r.priceImpactBps, 1)} bps · ${q.ticksCrossed} tick${q.ticksCrossed === 1 ? "" : "s"}</td></tr>
-   <tr><td>Minimum received (${(r.slippageBps / 100).toFixed(2)}%)</td><td>${fmt(r.amountOutMinHuman, dOut)} ${out}</td></tr>` + netRows(r.net);
+   <tr><td>Minimum received (${(r.slippageBps / 100).toFixed(2)}%)</td><td>${fmt(r.amountOutMinHuman, dOut)} ${out}</td></tr>` + netRows(r.net) + checkRows(r.checks);
   const bal = $("bal");
   if (r.wallet) { bal.textContent = `${r.wallet.enough ? "" : "⚠ "}Balance ${fmt(r.wallet.balanceInHuman, side === "buy" ? 2 : 6)} ${side === "buy" ? "USDC" : sym}`; bal.classList.toggle("bad", !r.wallet.enough); }
   else { bal.textContent = ""; bal.classList.remove("bad"); }
@@ -199,6 +199,12 @@ async function requote() {
 
 // ---- net edge: pool fee + impact + gas vs fair, worst case at the slippage floor, hedged round trip (same math as /paper) ----
 const vsB = (b) => b == null ? "–" : Math.abs(b) < 0.5 ? "● at fair" : b > 0 ? `${fmt(b, 1)} bps worse than fair` : `${fmt(-b, 1)} bps better than fair`;
+function checkRows(c) {
+  if (!c) return "";
+  const ic = { pass: "✓", warn: "!", block: "✕", unknown: "?" };
+  return `<tr><td colspan=2 class="sub" style="padding-top:10px"><b style="color:var(--c-text)">Token checks</b> · ${c.verdict === "ok" ? "all clear" : c.verdict === "warn" ? "read before you swap" : "swap blocked"}</td></tr>` +
+    c.items.map(i => `<tr><td class="${i.state === "block" ? "bad" : i.state === "warn" ? "warn" : ""}">${ic[i.state]} ${esc(i.text)}</td><td class="sub">${i.link ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.via)} ↗</a>` : esc(i.via)}</td></tr>`).join("");
+}
 function netRows(x) {
   if (!x) return "";
   const h = x.hedgedRoundTrip;
@@ -232,6 +238,7 @@ function updateGo() {
   const set = (label, dis, hint = "") => { b.textContent = label; b.disabled = dis; st.innerHTML = hint; };
   if (busy) return set("Waiting for confirmation…", true, "");
   if (!meta?.swap?.enabled) return set("Swaps unavailable right now", true, "Live quotes still work.");
+  if (lastQuote?.checks?.verdict === "block") return set("Swap blocked by token checks", true, `⚠ ${esc(lastQuote.checks.blockReason || "")}. See Quote details.`);
   if (!account) return set("Connect wallet", false, "See the price first. Connect when you're ready.");
   if (quoting) return set("Getting quote…", true, "Checking the pool…");
   if (!lastQuote) return set("Enter an amount", true, "Enter how much you want to swap.");
@@ -366,7 +373,7 @@ async function doSwap() {
       const id = await provider.request({ method: "wallet_sendCalls", params: [{ version: "2.0.0", chainId: BASE, from: account, atomicRequired: false, calls: r.txs.map(t => ({ to: t.to, data: t.dataNoSuffix, value: "0x0" })), capabilities: { dataSuffix: { value: r.dataSuffix, optional: false } } }] });
       const bid = typeof id === "string" ? id : id.id;
       log("Waiting for Base to confirm…", "", true);
-      for (let i = 0; i < 120; i++) { const s = await provider.request({ method: "wallet_getCallsStatus", params: [bid] }).catch(() => null); if (s && (s.status === 200 || s.status === "CONFIRMED" || s.receipts?.length)) { const h = s.receipts?.at(-1)?.transactionHash; log(`Swap confirmed. ${h ? link(h) + " · " : ""}${checker}`, "ok"); break; } if (s && (s.status >= 400 || s.status === "FAILED")) throw new Error("the batch failed or reverted"); await new Promise(r => setTimeout(r, 1500)); }
+      for (let i = 0; i < 120; i++) { const s = await provider.request({ method: "wallet_getCallsStatus", params: [bid] }).catch(() => null); if (s && (s.status === 200 || s.status === "CONFIRMED" || s.receipts?.length)) { const h = s.receipts?.at(-1)?.transactionHash; log(`Swap confirmed. ${h ? link(h) + " · " : ""}${checker}${h ? ` · <a href="/proof?tx=${h}">Your proof card →</a>` : ""}`, "ok"); break; } if (s && (s.status >= 400 || s.status === "FAILED")) throw new Error("the batch failed or reverted"); await new Promise(r => setTimeout(r, 1500)); }
     } else {
       // EOA: data already = calldata + ERC-8021 suffix
       const ap = r.txs.find(t => t.kind === "approve");
@@ -385,7 +392,7 @@ async function doSwap() {
       log("Waiting for Base to confirm…", "", true);
       const rc = await waitReceipt(h);
       if (rc.status !== "0x1") throw Object.assign(new Error("reverted"), { reverted: true, onchain: h, what: "swap" });
-      log(`Swap confirmed. ${link(h)} · ${checker}`, "ok");
+      log(`Swap confirmed. ${link(h)} · ${checker} · <a href="/proof?tx=${h}">Your proof card →</a>`, "ok");
     }
     lastQuote = null; loadMarkets();
   } catch (e) {

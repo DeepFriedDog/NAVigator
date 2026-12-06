@@ -23,6 +23,7 @@
     "discover:pools": "tsx scripts/discover-pools.ts"
   },
   "dependencies": {
+    "@resvg/resvg-wasm": "^2.6.2",
     "geoip-country": "^5.0.202611280456",
     "ox": "^0.9.0",
     "tsx": "^4.19.0",

@@ -52,6 +52,7 @@ Check these fields in `/api/fair/{symbol}`:
 - `fairSource` is `HL_ORACLE` or `HL_MID`. `NONE` means no fair value: say so and stop.
 - `flags` is empty. `UNIT_MISMATCH` or `HL_BOOK_WIDE` means do not trust the gap.
 - `paused` is false (the issuer can pause a token during a corporate action).
+- The quote's `checks.verdict` is not `block` (`GET /api/swap/quote` or MCP `get_trade_checks`); read any `warn` items out.
 - `partners.proofOfStock.listed` is true (issuer-listed, via Proof of Stock) and `partners.keldrin.status` is
   `all_checks_passed` (via keldrin). If either is missing, say it could not be verified.
 - `corporateAction`: if a dividend is pending (`pendingNow: true`), the stock trades ex-dividend while the token's
@@ -103,7 +104,9 @@ So:
 ## MCP (alternative to curl)
 
 Remote MCP server, Streamable HTTP, no key: `https://navigator-stocks.up.railway.app/mcp`.
-Tools: `get_gap` (one symbol, or every stock sorted cheapest first), `get_fair_value`, `get_swap_link`, `list_stocks`
+Tools: `get_gap` (one symbol, or every stock sorted cheapest first), `get_fair_value`, `get_net_quote` (exact quote + net
+edge for a size), `get_trade_checks` (issuer list, look-alike, keldrin; `block` = Fair Swap refuses), `get_market_session`,
+`get_after_hours`, `get_proof` (shareable proof card for a real fill), `get_swap_link`, `list_stocks`
 (see `GET /api/mcp/tools` for the live list).
 
 ## Limits and payment
