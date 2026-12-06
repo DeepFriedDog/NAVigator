@@ -14,7 +14,7 @@
 <header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap" class="on" aria-current="page">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/alerts">Alerts</a><a href="/paper">Paper trading</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
 <div class="pagehead"><h1>Swap tokenized stocks at a price you can check</h1><p>Every quote is shown against the 24/7 Hyperliquid fair value, so you can see if you're paying above or below it before you sign.</p></div>
 <div class="banner warn" id="corp" role="note" style="display:none;margin-bottom:var(--s-4)"></div>
-<div class="banner warn" id="disabled" style="display:none;margin-bottom:var(--s-4)">Swaps are off until this app's Base Builder Code is configured. NAVigator won't send a swap without ERC-8021 attribution. Live quotes still work.</div>
+<div class="banner warn" id="disabled" style="display:none;margin-bottom:var(--s-4)"></div>
 <div class="layout">
 <div class="col">
   <div id="markets" role="radiogroup" aria-label="Token"></div>
@@ -396,7 +396,8 @@ function checkAlert() {
 }
 (async () => {
   meta = await fetch("/api/meta").then(r => r.json());
-  $("disabled").style.display = meta.swap?.enabled ? "none" : "block";
+  // the warning text exists only when the server really has no Builder Code (no static copy for crawlers or screen scrapers)
+  if (!meta.swap?.enabled) { $("disabled").textContent = "Swaps are off: this server has no Base Builder Code configured, and NAVigator won't send a swap without ERC-8021 attribution. Live quotes still work."; $("disabled").style.display = "block"; }
   $("routerLink").href = `https://basescan.org/address/${meta.swap.router}`;
   if (meta.builderCode) { $("trustCode").style.display = ""; $("trustCodeTxt").textContent = `Builder Code ${meta.builderCode}`; }
   alertUi(); loadPartners(); setInterval(loadPartners, 60000); await loadMarkets(); setSide(side, !!qsAmount); if (qsAmount) { $("amount").value = qsAmount; requote(); } setInterval(loadMarkets, 15000); setInterval(() => { if (lastQuote && !busy) requote(); }, 20000);
