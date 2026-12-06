@@ -57,19 +57,54 @@ Check these fields in `/api/fair/{symbol}`:
 - `corporateAction`: if a dividend is pending (`pendingNow: true`), the stock trades ex-dividend while the token's
   multiplier has not changed yet, so fair value reads low by about `pendingBps`. Use `dividendAdjustedFair` instead.
 
-## Swap link
+## Net edge for the user's exact size
 
-Give the user a Fair Swap link; they review the live quote against fair value and sign in their own wallet:
+```bash
+curl -s "https://navigator-stocks.up.railway.app/api/swap/quote?symbol=NVDAc&side=buy&amount=250"
+```
+
+Read `net` (all in bps, **+ = worse than fair for the user**):
+- `net.allInVsFairBps`: exact Aerodrome execution price vs fair, after the pool fee, price impact and Base gas.
+- `net.worstCaseVsFairBps`: the same if the swap only fills at its minimum-received floor (`slippageBps`, default 50).
+- `net.hedgedRoundTrip` (buys only): buy here, short the Hyperliquid perp, unwind both: the paper ledger's math. Only
+  call a gap "an arbitrage" when `hedgedRoundTrip.netBps > 0`.
+Quote it like: "A $250 NVDAc buy is all-in 3.1 bps better than fair (worst case 46.9 bps worse at 0.5% slippage)."
+
+## Markets closed (nights, weekends, US holidays)
+
+The pools trade 24/7 even when NYSE/Nasdaq are shut. Check `session.phase` in the quote (`open`, `off-hours`, `closed`)
+or `GET /api/session`. When closed, fair value is the Hyperliquid HIP-3 **mid** × multiplier and the official NAV holds its
+last print: `/api/fair/{symbol}` then has `closedHours: true` and `label: "markets closed, NAV held"`. Tell the user that.
+If `fairSource` is `NONE` with a `reason` (e.g. Hyperliquid and the pool disagree), there is no fair value: stop.
+Track record while closed: `GET /api/afterhours` (after-hours fills scored vs fair, how tightly each pool tracked fair).
+
+## Swap link (deep link into Fair Swap)
+
+Give the user a Fair Swap link; it opens with the stock, side and amount filled in, they review the live quote against
+fair value and sign in their own wallet:
 
 `https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy&amount=100`
 
 `side` is `buy` (amount in USDC) or `sell` (amount in tokens). The response's `swapUrl` already has the right side.
-Fair Swap tags every transaction with NAVigator's Base Builder Code (ERC-8021).
+Fair Swap tags every transaction with NAVigator's Base Builder Code (ERC-8021, `bc_xb92aqgn`).
+
+### Running this as a Bankr skill: who gets the Builder Code
+
+ERC-8021 attribution is read from the **end** of the transaction calldata, so the **last Builder Code appended wins**.
+If Bankr (or any wallet or agent) re-submits a transaction and appends its own code, attribution goes to that code.
+So:
+1. **Default, recommended:** do the fair check here, then hand the user the deep link above. They sign on Fair Swap and
+   the swap carries NAVigator's code.
+2. If the user wants Bankr to execute instead, use Bankr's own swap and say so plainly: "Bankr will route and attribute
+   this swap; NAVigator only supplied the fair-value check." Never submit NAVigator's `/api/swap/build` calldata through a
+   raw-transaction path that adds another suffix and then claim it is a NAVigator Fair Swap.
+3. Never sign or send anything without the user's explicit confirmation of symbol, side, amount and the quoted price.
 
 ## MCP (alternative to curl)
 
 Remote MCP server, Streamable HTTP, no key: `https://navigator-stocks.up.railway.app/mcp`.
-Tools: `get_gap` (one symbol, or every stock sorted cheapest first), `get_fair_value`, `get_swap_link`, `list_stocks`.
+Tools: `get_gap` (one symbol, or every stock sorted cheapest first), `get_fair_value`, `get_swap_link`, `list_stocks`
+(see `GET /api/mcp/tools` for the live list).
 
 ## Limits and payment
 

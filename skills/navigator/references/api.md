@@ -11,6 +11,9 @@ Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key. `/a
 | `POST /mcp` | MCP server (JSON-RPC 2.0, Streamable HTTP, stateless) |
 | `GET /alerts/feed.xml?symbol=NVDAc&bps=30` | Atom feed of below-fair alerts (`symbol=*` for any stock) |
 | `POST /api/alerts` `{"symbol":"NVDAc","bps":30}` | Create a private alert feed; returns `feed` URL |
+| `GET /api/swap/quote?symbol=&side=&amount=` | Exact Aerodrome quote for that size + `net` (all-in vs fair after fee, impact and gas; worst case at the slippage floor; hedged round trip for buys) + `session` |
+| `GET /api/session` | `phase` (`open`, `off-hours`, `closed`), label and the fair-value basis for this session |
+| `GET /api/afterhours?days=7` | After-hours proof board: Fair Swaps made while US markets were closed, scored vs fair; per-pool closed-hours tracking vs fair; paper ledger closed-session stats |
 | `GET /api/paper` | Paper trading, no real money: net edge for a $1,000 buy of every stock (`edges.rows[]`: `rawGapBps`, `execGapBps`, `netBps`, cost breakdown), simulated open positions, closed trades with entry/exit/costs/PnL, cumulative PnL, win rate |
 | `GET /api/alerts/events?symbol=*&bps=0` | Net-edge alert events (net > bps for $1k after all costs); `&basis=raw` = raw mid gaps, labelled, not a signal |
 | `GET /api/fills` | Best-fills leaderboard (Fair Swaps vs fair value at block time) |

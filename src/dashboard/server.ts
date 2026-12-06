@@ -25,6 +25,9 @@ import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/aler
 import { PaperEngine, netEvents, paperParams } from "../paper/engine.js";
 import { PartnerBadges } from "../partners/badges.js";
 import { Fills } from "../stats/fills.js";
+import { afterHoursBoard, sessionBadge } from "../proof/afterhours.js";
+import { quoteNet } from "../swap/net.js";
+import { hip3TakerBps } from "../paper/costs.js";
 
 const cfg = loadConfig();
 const PORT = Number(process.env.PORT || process.env.DASHBOARD_PORT || 8787);
@@ -55,7 +58,8 @@ setInterval(() => store.prune(), 3600_000).unref();
 // Paper trading, no real money: executable $1k quotes + HL hedge -> net edge per stock; simulated positions in PERSIST_DIR/paper
 const HL_INFO = cfg.hyperliquid.info;
 const hlPost = (body: any) => fetch(HL_INFO, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) }).then((r) => { if (!r.ok) throw new Error(`HL ${r.status}`); return r.json(); });
-const paper = new PaperEngine(PERSIST_DIR, paperParams(), {
+const PP = paperParams();
+const paper = new PaperEngine(PERSIST_DIR, PP, {
   snap: () => liveSnap(),
   quoteBuy: async (n, usd) => { const q = await quote(rpc, cfg, swapName(liveSnap(), n.symbol), "buy", BigInt(Math.round(usd * 1e6))); return { tokensOut: q.amountOutHuman, poolMid: q.midBefore }; },
   quoteSell: async (n, tokens) => { const sn = swapName(liveSnap(), n.symbol); const q = await quote(rpc, cfg, sn, "sell", BigInt(Math.floor(tokens * 10 ** sn.tokenDecimals))); return q.amountOutHuman; },
@@ -63,6 +67,13 @@ const paper = new PaperEngine(PERSIST_DIR, paperParams(), {
   hlMeta: async () => { const d: any = await hlPost({ type: "meta", dex: cfg.names[0]?.hlCoin?.split(":")[0] ?? "xyz" }); return Object.fromEntries((d?.universe ?? []).map((u: any) => [u.name, { deployerFeeScale: Number(u.deployerFeeScale ?? 1), growthMode: u.growthMode === "enabled" }])); },
 });
 if (LIVE && process.env.PAPER_ENABLED !== "0") paper.start();
+// Hyperliquid L2 book for the quote's hedged net edge; cached 10 s per coin so quotes never hammer HL
+const bookCache = new Map<string, { t: number; v: Promise<{ bids: { px: number; sz: number }[]; asks: { px: number; sz: number }[] } | null> }>();
+function hlBook(coin: string) {
+  const c = bookCache.get(coin); if (c && Date.now() - c.t < 10_000) return c.v;
+  const v = hlPost({ type: "l2Book", coin }).then((d: any) => { const [b, a] = d?.levels ?? []; const m = (x: any[]) => (x ?? []).map((l: any) => ({ px: Number(l.px), sz: Number(l.sz) })).filter((l) => l.px > 0 && l.sz > 0); const bids = m(b), asks = m(a); return bids.length && asks.length ? { bids, asks } : null; }).catch(() => null);
+  bookCache.set(coin, { t: Date.now(), v }); if (bookCache.size > 200) bookCache.clear(); return v;
+}
 const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, "");
 function origin(req: http.IncomingMessage) {
   if (PUBLIC_URL) return PUBLIC_URL;
@@ -142,9 +153,20 @@ async function swapQuote(url: URL) {
   const impact = (side === "buy" ? (q.avgPx - q.midBefore) / q.midBefore : (q.midBefore - q.avgPx) / q.midBefore) * 1e4; // includes the pool fee
   n.dexMid = q.midBefore;
   const owner = url.searchParams.get("owner");
+  const sn = snap.names.find((x: any) => x.symbol === n.symbol);
   let wallet = null;
   if (isAddr(owner)) { const ab = await allowanceAndBalance(rpc, cfg, legs(cfg, n, side).tokenIn, owner); const g = await gasCheck(rpc, owner, ab.allowance < amountInRaw); wallet = { balanceIn: ab.balance.toString(), balanceInHuman: fromRaw(ab.balance, decIn), allowance: ab.allowance.toString(), needsApproval: ab.allowance < amountInRaw, enough: ab.balance >= amountInRaw, ethWei: g.ethWei.toString(), ethHuman: fromRaw(g.ethWei, 18), gasWeiNeeded: g.gasWeiNeeded.toString(), enoughGas: g.enoughGas }; }
-  return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, swapsEnabled: !!SUFFIX } };
+  // net edge: fee + impact + gas vs fair, worst case at the slippage floor, and (buys) the hedged round trip via netEdge()
+  let hedge = null;
+  if (side === "buy" && sn?.hlCoin && n.fair) {
+    try {
+      const [book, back] = await Promise.all([hlBook(sn.hlCoin), quote(rpc, cfg, n, "sell", BigInt(q.amountOut)).then((x) => x.amountOutHuman).catch(() => null)]);
+      hedge = { tokensOut: q.amountOutHuman, sellBackUsd: back, multiplier: sn.multiplier, book, takerBps: PP.takerBps ?? hip3TakerBps() };
+    } catch { hedge = null; }
+  }
+  const net = quoteNet({ side, usdIn, fair: n.fair, avgPx: q.avgPx, midBefore: q.midBefore, feeBps: (sn?.poolMeta?.feePips ?? 0) / 100, slippageBps: slip, gasUsdPerSwap: PP.gasUsdPerSwap, needsApproval: wallet ? (wallet as any).needsApproval : side === "buy", hedge });
+  const closed = { ...sessionBadge(snap), fairLabel: sn?.fair?.label ?? null, fairReason: sn?.fair?.reason ?? null };
+  return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, net, session: closed, swapsEnabled: !!SUFFIX } };
 }
 const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
 
@@ -278,10 +300,18 @@ http.createServer(async (req, res) => {
     const plans = snap ? snap.names.map((n: any) => ({ symbol: n.symbol, ...buildMintPlan(cfg, n) })) : [];
     return send(res, 200, JSON.stringify({ dryRun: true, note: "Unsigned, unsent calldata the agent would submit; recipient is a placeholder; no key exists.", plans }));
   }
+  if (url.pathname === "/api/session") return sendX(res, 200, JSON.stringify(sessionBadge(current().snap)));
+  if (url.pathname === "/api/afterhours") {
+    const days = Math.min(14, Math.max(1, Number(url.searchParams.get("days") ?? 7)));
+    const { snap } = current();
+    const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows]));
+    const ps: any = paper.summary();
+    return sendX(res, 200, JSON.stringify(afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days })));
+  }
   if (url.pathname === "/api/meta") {
     return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
-  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html" };
+  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html", "/afterhours": "afterhours.html" };
   if (url.pathname === "/skill.md" || url.pathname === "/skills/navigator/SKILL.md") { const f = path.join(ROOT, "skills", "navigator", "SKILL.md"); if (fs.existsSync(f)) return sendX(res, 200, fs.readFileSync(f, "utf8"), {}, "text/markdown; charset=utf-8"); }
   const file = pages[url.pathname] ?? url.pathname.slice(1);
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));

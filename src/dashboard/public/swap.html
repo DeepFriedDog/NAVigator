@@ -11,10 +11,11 @@
 <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
-<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap" class="on" aria-current="page">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/alerts">Alerts</a><a href="/paper">Paper trading</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap" class="on" aria-current="page">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/afterhours">After hours</a><a href="/alerts">Alerts</a><a href="/paper">Paper trading</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
 <div class="pagehead"><h1>Swap tokenized stocks at a price you can check</h1><p>Every quote is shown against the 24/7 Hyperliquid fair value, so you can see if you're paying above or below it before you sign.</p></div>
 <div class="banner warn" id="corp" role="note" style="display:none;margin-bottom:var(--s-4)"></div>
 <div class="banner warn" id="disabled" style="display:none;margin-bottom:var(--s-4)"></div>
+<div class="banner" id="closedMode" role="note" style="display:none;margin-bottom:var(--s-4)"></div>
 <div class="layout">
 <div class="col">
   <div id="markets" role="radiogroup" aria-label="Token"></div>
@@ -72,7 +73,7 @@
 </aside>
 </div>
 
-<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/paper">Paper trading</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/afterhours">After hours</a> · <a href="/paper">Paper trading</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
 <nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap" class="on" aria-current="page"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
 <script src="/ui.js"></script>
 <script>
@@ -122,7 +123,21 @@ async function loadMarkets() {
     ? (n.fair.reason || n.fair.label || "markets closed, NAV held") + ` · source ${n?.fair.source ?? ""}`
     : `Fair value = Hyperliquid HIP-3 ${snap.marketOpen ? "oracle" : "mid"} × share multiplier (${sessionShort(snap)}) · source ${n?.fair.source ?? ""}`;
   $("alertFeedLink").href = `/alerts?symbol=${encodeURIComponent(sym)}`;
+  renderClosed(n);
   renderPartners(); renderEdge(); checkAlert();
+}
+// ---- closed-hours mode: US exchanges shut, pool + Hyperliquid perp still trade (builds on the 'markets closed, NAV held' fair label) ----
+function renderClosed(n) {
+  const el = $("closedMode"); if (!el || !snap) return;
+  if (snap.marketOpen) { el.style.display = "none"; return; }
+  const closed = snap.session === "weekend" || snap.session === "holiday";
+  const why = closed ? `US stock exchanges are closed (${esc(snap.session)}), so the official NAV holds its last print.` : "US stock exchanges are shut for the night.";
+  const fairTxt = n?.fair?.price != null
+    ? `Fair Swap stays open: the ${esc(sym)} pool keeps trading and NAVigator prices it against Hyperliquid's 24/7 perp (fair = HIP-3 mid × share multiplier)${n.fair.label ? ` · <b>${esc(n.fair.label)}</b>` : ""}.`
+    : `<b>No fair value for ${esc(sym)} right now</b>${n?.fair?.reason ? `: ${esc(n.fair.reason)}` : ""}. You can still see the pool quote, but there is nothing to compare it with.`;
+  el.className = `banner ${n?.fair?.price != null ? "" : "warn"}`;
+  el.innerHTML = `<b style="color:var(--c-text)">◐ Markets closed mode.</b> ${why} ${fairTxt} <a href="/afterhours">After-hours proof board →</a>`;
+  el.style.display = "block";
 }
 function pick(s) { sym = s; lastQuote = null; history.replaceState(null, "", `?symbol=${sym}`); loadMarkets(); setSide(side, true); }
 async function loadPartners() { try { partners = (await fetch("/api/partners").then(r => r.json())).badges || {}; renderPartners(); } catch { } }
@@ -175,13 +190,23 @@ async function requote() {
    <tr><td>HIP-3 fair value</td><td>$${fmt(r.fair, 4)}</td></tr>
    <tr><td>Pool price vs fair</td><td><span class="dir ${dirCls(r.dexVsFairBps)}">${dirTxt(r.dexVsFairBps)}</span></td></tr>
    <tr><td>Price impact (incl. pool fee)</td><td>${fmt(r.priceImpactBps, 1)} bps · ${q.ticksCrossed} tick${q.ticksCrossed === 1 ? "" : "s"}</td></tr>
-   <tr><td>Minimum received (${(r.slippageBps / 100).toFixed(2)}%)</td><td>${fmt(r.amountOutMinHuman, dOut)} ${out}</td></tr>`;
+   <tr><td>Minimum received (${(r.slippageBps / 100).toFixed(2)}%)</td><td>${fmt(r.amountOutMinHuman, dOut)} ${out}</td></tr>` + netRows(r.net);
   const bal = $("bal");
   if (r.wallet) { bal.textContent = `${r.wallet.enough ? "" : "⚠ "}Balance ${fmt(r.wallet.balanceInHuman, side === "buy" ? 2 : 6)} ${side === "buy" ? "USDC" : sym}`; bal.classList.toggle("bad", !r.wallet.enough); }
   else { bal.textContent = ""; bal.classList.remove("bad"); }
   renderEdge(); updateGo();
 }
 
+// ---- net edge: pool fee + impact + gas vs fair, worst case at the slippage floor, hedged round trip (same math as /paper) ----
+const vsB = (b) => b == null ? "–" : Math.abs(b) < 0.5 ? "● at fair" : b > 0 ? `${fmt(b, 1)} bps worse than fair` : `${fmt(-b, 1)} bps better than fair`;
+function netRows(x) {
+  if (!x) return "";
+  const h = x.hedgedRoundTrip;
+  return `<tr><td colspan=2 class="sub" style="padding-top:10px"><b style="color:var(--c-text)">Net edge</b> · everything you pay, vs fair</td></tr>
+   <tr><td title="Pool fee ${fmt(x.poolFeeBps, 1)} bps + price impact ${fmt(x.impactExFeeBps, 1)} bps + gas $${fmt(x.gasUsd, 2)} (${fmt(x.gasBps, 1)} bps)">All-in vs fair (fee + impact + gas) ⓘ</td><td><b>${vsB(x.allInVsFairBps)}</b></td></tr>
+   <tr><td title="If the swap fills at your minimum-received floor">Worst case at your slippage ⓘ</td><td>${vsB(x.worstCaseVsFairBps)}</td></tr>
+   ${h ? `<tr><td title="${esc(h.hedged ? `Buy here, short the Hyperliquid perp, unwind both. Costs: exit swap $${fmt(h.costs.exitPoolUsd, 2)}, hedge spread $${fmt(h.costs.hedgeSpreadUsd, 2)}, hedge fees $${fmt(h.costs.hedgeFeesUsd, 2)}, gas $${fmt(h.costs.gasUsd, 2)}` : h.reason || "")}">Hedged round trip (arb view) ⓘ</td><td>${h.netBps >= 0 ? "+" : "−"}${fmt(Math.abs(h.netBps), 1)} bps · ${h.netUsd >= 0 ? "+" : "−"}$${fmt(Math.abs(h.netUsd), 2)}</td></tr>` : ""}`;
+}
 const fmtEth = (wei) => { const e = Number(BigInt(wei || "0")) / 1e18; return e >= 0.001 ? e.toFixed(4) : e.toPrecision(2); };
 // ---- wallet/RPC error -> decoded revert reason ----
 function revertData(e) {
@@ -231,7 +256,7 @@ function renderEdge() {
   w.textContent = word;
   if (word !== lastWord) { $("edge").setAttribute("aria-live", "polite"); lastWord = word; } else $("edge").setAttribute("aria-live", "off");
   $("edgeWhy").textContent = has
-    ? `${side === "buy" ? "You'd pay" : "You'd get"} $${fmt(q.quote.avgPx, 2)} per ${sym}. Fair value is $${fmt(q.fair, 2)}. ${q.priceImpactBps >= n.poolMeta.feePips / 100 ? `Price impact of ${fmt(q.priceImpactBps, 1)} bps includes the ${fmt(n.poolMeta.feePips / 100, 1)} bps pool fee.` : `Price impact ${fmt(q.priceImpactBps, 1)} bps, pool fee included.`}`
+    ? `${side === "buy" ? "You'd pay" : "You'd get"} $${fmt(q.quote.avgPx, 2)} per ${sym}. Fair value is $${fmt(q.fair, 2)}. ${q.priceImpactBps >= n.poolMeta.feePips / 100 ? `Price impact of ${fmt(q.priceImpactBps, 1)} bps includes the ${fmt(n.poolMeta.feePips / 100, 1)} bps pool fee.` : `Price impact ${fmt(q.priceImpactBps, 1)} bps, pool fee included.`}${q.net?.allInVsFairBps != null ? ` Net of gas: ${vsB(q.net.allInVsFairBps)}.` : ""}`
     : account ? `${sym} pool $${fmt(n.dexMid)} · fair $${fmt(n.fair.price)}. Enter an amount to see your exact price.` : `${sym} pool $${fmt(n.dexMid)} · fair $${fmt(n.fair.price)}. See the price first. Connect when you're ready.`;
   const qPos = has ? (side === "buy" ? v : -v) : null;
   const k = has ? (v <= -AT ? "better" : v >= AT ? "worse" : "at") : "at";
