@@ -4,7 +4,7 @@
  * x402.org TESTNET facilitator (Base Sepolia) to check the /verify round trip rejects it.
  *   npx tsx scripts/test-features.ts [--live-facilitator]
  */
-import { b64, CDP_FACILITATOR, facilitatorHeaders, gate, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
+import { b64, bazaarExtensions, CDP_FACILITATOR, facilitatorHeaders, gate, paidFairRoute, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
 import { cdpJwt, cdpKey } from "../src/api/cdp-auth.js";
 import { exitPnl, hip3TakerBps, netEdge, walk } from "../src/paper/costs.js";
 import { PaperEngine, netEvents, paperParams } from "../src/paper/engine.js";
@@ -64,7 +64,19 @@ const d1 = await gate(on, {}, "https://x/api/fair/NVDAc", true);
 ok(d1.kind === "deny" && d1.status === 402 && !!d1.headers["PAYMENT-REQUIRED"], "over quota => 402 with PAYMENT-REQUIRED header");
 const pr = d1.kind === "deny" ? unb64(d1.headers["PAYMENT-REQUIRED"]) : null;
 ok(pr?.x402Version === 2 && pr.accepts[0].scheme === "exact" && pr.accepts[0].network === "eip155:84532" && pr.accepts[0].amount === "1000" && pr.accepts[0].asset === "0x036CbD53842c5426634e7929541eC2318f3dCF7e" && pr.accepts[0].payTo === PAY && pr.accepts[0].extra.name === "USDC", "PAYMENT-REQUIRED decodes to a v2 exact USDC Base Sepolia offer");
+ok(pr && Object.keys(pr.extensions ?? {}).length === 0, "free-tier /api/fair 402 has no bazaar extension (paid routes are the catalog entries)");
 const accepted = pr.accepts[0];
+ok(paidFairRoute("https://navigator-stocks.up.railway.app/api/x402/fair")?.kind === "list" && paidFairRoute("https://navigator-stocks.up.railway.app/api/x402/fair/NVDAc")?.kind === "symbol" && paidFairRoute("https://x/api/fair/NVDAc") === null, "paidFairRoute recognises list and symbol paid paths only");
+const list402 = await gate(on, {}, "https://navigator-stocks.up.railway.app/api/x402/fair", true);
+const listPr = list402.kind === "deny" ? list402.body : null;
+const listBz = listPr?.extensions?.bazaar;
+ok(list402.kind === "deny" && listBz?.info?.input?.type === "http" && listBz.info.input.method === "GET" && !listBz.info.input.pathParams && !listBz.routeTemplate && listBz.info.output?.example?.stocks && listBz.schema?.properties?.input && listPr.resource.description.length <= 500, "paid list 402 includes bazaar info+schema, no routeTemplate");
+const sym402 = await gate(on, {}, "https://navigator-stocks.up.railway.app/api/x402/fair/GOOGLc", true);
+const symPr = sym402.kind === "deny" ? sym402.body : listPr;
+const symBz = symPr?.extensions?.bazaar;
+ok(sym402.kind === "deny" && symBz?.routeTemplate === "/api/x402/fair/:symbol" && symBz.info.input.pathParams?.symbol === "GOOGLc" && symBz.schema.properties.input.properties.pathParams && symBz.info.output.example.symbol === "GOOGLc" && (bazaarExtensions("https://x/api/x402/fair/NVDAc") as any).bazaar.info.input.pathParams.symbol === "NVDAc" && symPr.resource.description.length <= 500, "paid symbol 402 includes bazaar pathParams, routeTemplate and schema");
+const hdrBz = sym402.kind === "deny" ? unb64(sym402.headers["PAYMENT-REQUIRED"]).extensions.bazaar : null;
+ok(hdrBz?.routeTemplate === "/api/x402/fair/:symbol" && hdrBz.info.input.pathParams.symbol === "GOOGLc", "PAYMENT-REQUIRED header carries the same bazaar metadata as the body");
 const fake = { x402Version: 2, accepted, payload: { signature: "0x00", authorization: { from: PAY, to: PAY, value: "1000", validAfter: "0", validBefore: "9999999999", nonce: "0x" + "00".repeat(32) } } };
 const calls: string[] = [];
 const mock = (verdict: boolean, settled: boolean) => async (url: string, init: any) => { calls.push(url.split("/").pop()!); const body = JSON.parse(init.body); ok(body.x402Version === 2 && body.paymentRequirements.payTo === PAY, `facilitator ${url.split("/").pop()} gets v2 body with our requirements`); return { ok: true, status: 200, json: async () => url.endsWith("/verify") ? (verdict ? { isValid: true, payer: PAY } : { isValid: false, invalidReason: "invalid_exact_evm_payload_signature" }) : (settled ? { success: true, transaction: "0xabc", network: "eip155:84532", payer: PAY } : { success: false, errorReason: "insufficient_funds", transaction: "", network: "eip155:84532" }) }; };

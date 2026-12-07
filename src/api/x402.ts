@@ -46,8 +46,130 @@ export function requirements(c: X402Cfg) {
   const u = USDC[c.network];
   return { scheme: "exact", network: c.network, amount: c.amount, asset: u.asset, payTo: c.payTo, maxTimeoutSeconds: c.maxTimeoutSeconds, extra: { name: u.name, version: u.version } };
 }
-export function paymentRequired(c: X402Cfg, resourceUrl: string, error: string, description = "NAVigator fair value for a Coinbase tokenized stock on Base") {
-  return { x402Version: 2, error, resource: { url: resourceUrl, description, mimeType: "application/json", serviceName: "NAVigator", tags: ["stocks", "fair-value", "base"] }, accepts: [requirements(c)!], extensions: {} };
+/** Which paid fair-value route a resource URL maps to, if any. */
+export function paidFairRoute(resourceUrl: string): { kind: "list" } | { kind: "symbol"; symbol: string } | null {
+  try {
+    const path = /^[a-z][a-z0-9+.-]*:\/\//i.test(resourceUrl) ? new URL(resourceUrl).pathname : resourceUrl;
+    if (path === "/api/x402/fair" || path === "/api/x402/fair/") return { kind: "list" };
+    const m = path.match(/^\/api\/x402\/fair\/([^/]+)\/?$/);
+    if (m) return { kind: "symbol", symbol: decodeURIComponent(m[1]) };
+  } catch { /* ignore malformed URLs */ }
+  return null;
+}
+
+const BAZAAR_DESC_LIST = "NAVigator fair values for Coinbase tokenized stocks on Base. One row per stock: Aerodrome pool vs 24/7 Hyperliquid fair value, gap in bps, and a Fair Swap link. No path parameters. Not available to US persons.";
+const BAZAAR_DESC_SYMBOL = "NAVigator fair value for a Coinbase tokenized stock on Base. Compares the Aerodrome pool to 24/7 Hyperliquid fair value, with NAV, dividend and identity checks and a net quote after costs. Path parameter: symbol (for example NVDAc). Use before swapping, especially when US markets are closed. Not available to US persons.";
+
+const BAZAAR_EXAMPLE_ROW = {
+  symbol: "NVDAc",
+  fair: 157.1495,
+  poolPrice: 157.0862,
+  gapBps: -4.0,
+  fairSource: "HL_MID",
+  label: "markets closed, NAV held",
+  closedHours: true,
+  swapUrl: "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy",
+};
+const BAZAAR_EXAMPLE_LIST = {
+  timestamp: "2026-12-01T10:38:30.000Z",
+  block: 64655674,
+  session: "closed",
+  count: 1,
+  stocks: [BAZAAR_EXAMPLE_ROW],
+};
+const BAZAAR_EXAMPLE_SYMBOL = {
+  symbol: "NVDAc",
+  token: "0xb20000000000000000000078ee7ce2fE4908108C",
+  chainId: 8453,
+  fair: 157.1495,
+  fairSource: "HL_MID",
+  perShare: 157.08,
+  multiplier: 1,
+  poolPrice: 157.0862,
+  gapBps: -4.0,
+  verdict: "pool below fair (cheap to buy)",
+  pool: { address: "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC", venue: "Aerodrome Slipstream", feeBps: 2.78 },
+  nav: { price: 156.9, source: "chainlink", ageSec: 120, fresh: true, vsFairBps: -16 },
+  hyperliquid: { coin: "xyz:NVDA", mid: 157.08, oracle: null, bookSpreadBps: 1.2, dayVolumeUsd: 0 },
+  corporateAction: { type: "dividend", perShare: 0.25, recordDate: "2026-12-02", expectedAdjustmentDate: "2026-12-23", status: "declared", source: "keldrin", url: null, pendingBps: 17.9, pendingNow: true, dividendAdjustedFair: 157.3995 },
+  flags: ["NAV_HELD"],
+  paused: false,
+  session: "closed",
+  closedHours: true,
+  label: "markets closed, NAV held",
+  reason: null,
+  block: 64655674,
+  timestamp: "2026-12-01T10:38:30.000Z",
+  swapUrl: "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy",
+  netEdge: { netBps: -8.3, netUsd: -0.83, notionalUsd: 1000, hedged: true, execGapBps: -4.0, at: "2026-12-01T10:38:30.000Z" },
+};
+
+function httpGetSchema(pathParamsSchema?: Record<string, unknown>) {
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties: {
+      input: {
+        type: "object",
+        properties: {
+          type: { type: "string", const: "http" },
+          method: { type: "string", enum: ["GET", "HEAD", "DELETE"] },
+          ...(pathParamsSchema ? { pathParams: { type: "object", ...pathParamsSchema } } : {}),
+        },
+        required: ["type", "method"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          type: { type: "string" },
+          example: { type: "object" },
+        },
+        required: ["type"],
+      },
+    },
+    required: ["input"],
+  };
+}
+
+/** x402 v2 bazaar discovery metadata for Agentic Market indexing (no SDK). Empty object when the URL is not a paid fair-value route. */
+export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
+  const route = paidFairRoute(resourceUrl);
+  if (!route) return {};
+  if (route.kind === "list") {
+    return {
+      bazaar: {
+        info: {
+          input: { type: "http", method: "GET" },
+          output: { type: "json", example: BAZAAR_EXAMPLE_LIST },
+        },
+        schema: httpGetSchema(),
+      },
+    };
+  }
+  return {
+    bazaar: {
+      info: {
+        input: {
+          type: "http",
+          method: "GET",
+          pathParams: { symbol: route.symbol },
+        },
+        output: { type: "json", example: { ...BAZAAR_EXAMPLE_SYMBOL, symbol: route.symbol, swapUrl: `https://navigator-stocks.up.railway.app/swap?symbol=${encodeURIComponent(route.symbol)}&side=buy` } },
+      },
+      schema: httpGetSchema({
+        properties: { symbol: { type: "string", description: "Coinbase tokenized stock symbol, for example NVDAc" } },
+        required: ["symbol"],
+      }),
+      routeTemplate: "/api/x402/fair/:symbol",
+    },
+  };
+}
+
+export function paymentRequired(c: X402Cfg, resourceUrl: string, error: string, description?: string) {
+  const route = paidFairRoute(resourceUrl);
+  const desc = description ?? (route?.kind === "list" ? BAZAAR_DESC_LIST : BAZAAR_DESC_SYMBOL);
+  return { x402Version: 2, error, resource: { url: resourceUrl, description: desc, mimeType: "application/json", serviceName: "NAVigator", tags: ["stocks", "fair-value", "base"] }, accepts: [requirements(c)!], extensions: bazaarExtensions(resourceUrl) };
 }
 export const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
 export const unb64 = <T = any>(s: string): T => JSON.parse(Buffer.from(s, "base64").toString("utf8"));
