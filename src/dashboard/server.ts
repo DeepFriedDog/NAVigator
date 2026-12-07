@@ -19,13 +19,15 @@ import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, leg
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
 import { fairPayload, findName, gapRow } from "../api/fair.js";
-import { b64, checkFacilitator, gate, paymentInfo, x402Config, type FacilitatorStatus } from "../api/x402.js";
+import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
+import { marketSnapshot } from "../api/snapshot.js";
+import { b64, checkFacilitator, gate, paidRoute, paymentInfo, x402Config, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
 import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/alerts.js";
 import { PaperEngine, netEvents, paperParams } from "../paper/engine.js";
 import { PartnerBadges } from "../partners/badges.js";
 import { Fills } from "../stats/fills.js";
-import { afterHoursBoard, sessionBadge } from "../proof/afterhours.js";
+import { afterHoursBoard, afterHoursConfidence, sessionBadge } from "../proof/afterhours.js";
 import { quoteNet } from "../swap/net.js";
 import { tradeChecks } from "../partners/checks.js";
 import { cardPng, cardSvg, proofOf } from "../proof/card.js";
@@ -249,12 +251,80 @@ http.createServer(async (req, res) => {
     if (g.kind === "paid") {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
-      try { treasury?.noteSettled(st.response, Number(X402.amount) / 1e6); } catch { }
+      try { treasury?.noteSettled(st.response, Number((paidRoute(resourceUrl, X402.amount)?.amount) ?? X402.amount) / 1e6); } catch { }
       return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
     }
     return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
-  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)"] : ["/api/fair", "/api/fair/{symbol}"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)", "/api/check/{symbol} (free tier, 2/min, then 402)", "/api/afterhours (free)"] : ["/api/fair", "/api/fair/{symbol}", "/api/check/{symbol}", "/api/afterhours"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  const checkPaid = url.pathname === "/api/x402/check" || url.pathname.startsWith("/api/x402/check/");
+  const checkFree = url.pathname === "/api/check" || url.pathname.startsWith("/api/check/");
+  if (checkPaid || checkFree) {
+    if (checkPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
+    const prefix = checkPaid ? "/api/x402/check/" : "/api/check/";
+    const fromPath = url.pathname === "/api/x402/check" || url.pathname === "/api/check" || url.pathname === "/api/x402/check/" || url.pathname === "/api/check/" ? "" : url.pathname.slice(prefix.length);
+    const sym = decodeURIComponent(fromPath || url.searchParams.get("symbol") || "");
+    if (!sym) return sendX(res, 400, JSON.stringify({ error: "symbol is required", hint: "/api/x402/check/{symbol}?side=buy&amount=1000" }));
+    const resourceUrl = origin(req) + url.pathname;
+    const g = await gate(X402, req.headers, resourceUrl, checkPaid || over("check:" + ip, 2));
+    if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
+    const qUrl = new URL(url.toString());
+    qUrl.searchParams.set("symbol", sym);
+    if (!qUrl.searchParams.get("amount")) qUrl.searchParams.set("amount", "1000");
+    let quoted: Awaited<ReturnType<typeof swapQuote>>;
+    try { quoted = await swapQuote(qUrl); } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      return sendX(res, /not ready/.test(msg) ? 503 : 400, JSON.stringify({ error: msg, payments: paymentInfo(X402) }));
+    }
+    const hedge = quoted.body.net?.hedgedRoundTrip?.netBps;
+    const allIn = (typeof hedge === "number" ? hedge : quoted.body.net?.allInVsFairBps) ?? null;
+    const corp = corporateOf(quoted.n);
+    const d = pretradeDecision({ symbol: quoted.body.symbol, side: quoted.body.side, fair: quoted.body.fair, allInVsFairBps: allIn, session: quoted.body.session, checks: quoted.body.checks, corporate: corp });
+    const amountUsd = quoted.side === "buy" ? fromRaw(quoted.amountInRaw, 6) : fromRaw(quoted.amountInRaw, quoted.n.tokenDecimals) * (quoted.body.dexMid ?? 0);
+    const body = { ...d, symbol: quoted.body.symbol, side: quoted.body.side, amountUsd, fair: quoted.body.fair, fairSource: quoted.body.fairSource, dexMid: quoted.body.dexMid, midVsFairBps: quoted.body.dexVsFairBps, priceImpactBps: quoted.body.priceImpactBps, net: quoted.body.net, session: quoted.body.session, checks: quoted.body.checks, corporate: corp, swapUrl: `${origin(req)}/swap?symbol=${encodeURIComponent(quoted.body.symbol)}&side=${quoted.body.side}`, method: pretradeMethod(), payments: paymentInfo(X402) };
+    if (g.kind === "paid") {
+      const st = await g.settle();
+      if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      try { treasury?.noteSettled(st.response, Number((paidRoute(resourceUrl, X402.amount)?.amount) ?? X402.amount) / 1e6); } catch { }
+      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+    }
+    return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
+  }
+  if (url.pathname === "/api/x402/snapshot") {
+    if (!X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
+    const resourceUrl = origin(req) + url.pathname;
+    const g = await gate(X402, req.headers, resourceUrl, true);
+    if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
+    const snapLive = liveSnap();
+    if (!snapLive) return sendX(res, 503, JSON.stringify({ error: "live fair value not ready yet; try again in a few seconds", payments: paymentInfo(X402) }));
+    const body = { ...marketSnapshot({ snap: snapLive, origin: origin(req), edges: paper.edges, notionalUsd: paper.p.notionalUsd, corporate: corporateOf, badges: badgesOf, session: sessionBadge(snapLive) }), payments: paymentInfo(X402) };
+    if (g.kind === "paid") {
+      const st = await g.settle();
+      if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      try { treasury?.noteSettled(st.response, Number((paidRoute(resourceUrl, X402.amount)?.amount) ?? X402.amount) / 1e6); } catch { }
+      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+    }
+    return sendX(res, 200, JSON.stringify(body));
+  }
+  if (url.pathname === "/api/x402/afterhours") {
+    if (!X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
+    const resourceUrl = origin(req) + url.pathname;
+    const g = await gate(X402, req.headers, resourceUrl, true);
+    if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
+    const daysPaid = Math.min(14, Math.max(1, Number(url.searchParams.get("days") ?? 7)));
+    const { snap: ahSnap } = current();
+    const historyPaid = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, daysPaid * 24).rows]));
+    const psPaid: any = paper.summary();
+    const boardPaid = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history: historyPaid, snap: ahSnap, paperClosed: psPaid?.bySession?.closed ?? null, days: daysPaid });
+    const body = { ...boardPaid, confidence: afterHoursConfidence(boardPaid, ahSnap), payments: paymentInfo(X402) };
+    if (g.kind === "paid") {
+      const st = await g.settle();
+      if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      try { treasury?.noteSettled(st.response, Number((paidRoute(resourceUrl, X402.amount)?.amount) ?? X402.amount) / 1e6); } catch { }
+      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+    }
+    return sendX(res, 200, JSON.stringify(body));
+  }
   // 3. MCP server for agents (Bankr, Claude, any MCP client)
   if (url.pathname === "/mcp") {
     if (req.method === "GET") return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless)" }), { Allow: "POST" });
@@ -361,7 +431,8 @@ http.createServer(async (req, res) => {
     const { snap } = current();
     const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows]));
     const ps: any = paper.summary();
-    return sendX(res, 200, JSON.stringify(afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days })));
+    const board = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days });
+    return sendX(res, 200, JSON.stringify({ ...board, confidence: afterHoursConfidence(board, snap) }));
   }
   if (url.pathname === "/api/meta") {
     return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));

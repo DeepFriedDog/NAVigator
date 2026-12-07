@@ -57,3 +57,49 @@ export function afterHoursBoard(i: BoardIn) {
     method: "Session at each moment from the US exchange calendar (America/New_York): closed = Fri 20:00 → Sun 20:00 ET and US holidays, off-hours = weekday outside 09:30–16:00 ET. Fill vs fair = fill price (from the pool's Swap log) against the recorded HIP-3 × multiplier fair at that block; + means better than fair for the trader. Pool rows = recorded pool-vs-fair snapshots in those sessions.",
   };
 }
+
+/** Confidence and staleness summary for the after-hours board. Uses only fields already on the board and snapshot. */
+export function afterHoursConfidence(board: ReturnType<typeof afterHoursBoard>, snap: any) {
+  const reasons: string[] = [];
+  const names: any[] = snap?.names ?? [];
+  const withFair = names.filter((n) => n.fair?.price != null).length;
+  const held = names.filter((n) => (Array.isArray(n.fair?.flags) && n.fair.flags.includes("NAV_HELD")) || /NAV held/i.test(String(n.fair?.label ?? ""))).length;
+  const staleNav = names.filter((n) => n.nav && n.nav.fresh === false).length;
+  const samples = (board.pools ?? []).reduce((s: number, row: { samples?: number }) => s + (row.samples ?? 0), 0);
+  const liveGaps = board.now?.length ?? 0;
+  const marketOpen = !!board.session?.marketOpen;
+  let level: "high" | "medium" | "low" = "medium";
+  if (withFair === 0) {
+    level = "low";
+    reasons.push("No 24/7 Hyperliquid fair value is available on any stock right now.");
+  } else if (marketOpen) {
+    level = "high";
+    reasons.push("US cash session is open; official NAV and 24/7 fair should both be live.");
+    if (staleNav) {
+      level = "medium";
+      reasons.push(`${staleNav} official NAV feed(s) look unexpectedly stale during cash hours.`);
+    }
+  } else if (withFair >= Math.max(1, Math.floor(names.length * 0.5)) && samples >= 20) {
+    level = "high";
+    reasons.push("HIP-3 mid × multiplier fair is live while official NAV feeds are 24/5.");
+    if (held) reasons.push(`${held} stock(s) have the official NAV held at the last close.`);
+  } else {
+    level = "medium";
+    reasons.push("24/7 fair is available after hours, but coverage or sample history is thinner than usual.");
+  }
+  if (!marketOpen && liveGaps === 0 && withFair > 0) reasons.push("Fair is live, but no current pool-vs-fair gap row was computed.");
+  return {
+    level,
+    marketOpen,
+    phase: board.session?.phase ?? null,
+    stocks: names.length,
+    stocksWithFair: withFair,
+    officialNavHeld: held,
+    staleOfficialNav: staleNav,
+    liveGaps,
+    poolSamples: samples,
+    days: board.days,
+    reasons,
+    method: "Confidence is high when a 24/7 HIP-3 mid × multiplier fair is present for most names and (after hours) there is a recorded closed-hours sample history. Official NAV age is reported separately because those feeds are 24/5 and hold the last close when US markets are shut.",
+  };
+}

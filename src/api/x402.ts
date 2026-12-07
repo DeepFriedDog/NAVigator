@@ -41,24 +41,50 @@ export function x402Config(env: Record<string, string | undefined> = process.env
   return { payTo, network, amount, facilitator, headers, cdp, freePerMin: Number(env.X402_FREE_PER_MIN || (payTo ? 10 : 30)), maxTimeoutSeconds: 60 };
 }
 
-export function requirements(c: X402Cfg) {
+export function requirements(c: X402Cfg, amount?: string) {
   if (!c.payTo) return null;
   const u = USDC[c.network];
-  return { scheme: "exact", network: c.network, amount: c.amount, asset: u.asset, payTo: c.payTo, maxTimeoutSeconds: c.maxTimeoutSeconds, extra: { name: u.name, version: u.version } };
+  return { scheme: "exact", network: c.network, amount: amount ?? c.amount, asset: u.asset, payTo: c.payTo, maxTimeoutSeconds: c.maxTimeoutSeconds, extra: { name: u.name, version: u.version } };
 }
+/** Prices (USDC atomic, 6 decimals) for paid shovel routes. Fair keeps the server default (X402_PRICE_ATOMIC / 1000 = $0.001). */
+export const X402_ROUTE_AMOUNT = { check: "5000", snapshot: "10000", afterhours: "5000" } as const;
+
+export type PaidKind = "fair-list" | "fair-symbol" | "check" | "snapshot" | "afterhours";
+export interface PaidRoute { kind: PaidKind; amount: string; symbol?: string }
+
+function pathnameOf(resourceUrl: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(resourceUrl) ? new URL(resourceUrl).pathname : resourceUrl;
+}
+
+/** Which paid route a resource URL maps to, if any, and the amount that 402 must advertise. */
+export function paidRoute(resourceUrl: string, fairAmount = "1000"): PaidRoute | null {
+  try {
+    const path = pathnameOf(resourceUrl);
+    if (path === "/api/x402/fair" || path === "/api/x402/fair/") return { kind: "fair-list", amount: fairAmount };
+    const fair = path.match(/^\/api\/x402\/fair\/([^/]+)\/?$/);
+    if (fair) return { kind: "fair-symbol", amount: fairAmount, symbol: decodeURIComponent(fair[1]) };
+    if (path === "/api/x402/check" || path === "/api/x402/check/") return { kind: "check", amount: X402_ROUTE_AMOUNT.check };
+    const check = path.match(/^\/api\/x402\/check\/([^/]+)\/?$/);
+    if (check) return { kind: "check", amount: X402_ROUTE_AMOUNT.check, symbol: decodeURIComponent(check[1]) };
+    if (path === "/api/x402/snapshot" || path === "/api/x402/snapshot/") return { kind: "snapshot", amount: X402_ROUTE_AMOUNT.snapshot };
+    if (path === "/api/x402/afterhours" || path === "/api/x402/afterhours/") return { kind: "afterhours", amount: X402_ROUTE_AMOUNT.afterhours };
+  } catch { /* ignore malformed URLs */ }
+  return null;
+}
+
 /** Which paid fair-value route a resource URL maps to, if any. */
 export function paidFairRoute(resourceUrl: string): { kind: "list" } | { kind: "symbol"; symbol: string } | null {
-  try {
-    const path = /^[a-z][a-z0-9+.-]*:\/\//i.test(resourceUrl) ? new URL(resourceUrl).pathname : resourceUrl;
-    if (path === "/api/x402/fair" || path === "/api/x402/fair/") return { kind: "list" };
-    const m = path.match(/^\/api\/x402\/fair\/([^/]+)\/?$/);
-    if (m) return { kind: "symbol", symbol: decodeURIComponent(m[1]) };
-  } catch { /* ignore malformed URLs */ }
+  const r = paidRoute(resourceUrl);
+  if (r?.kind === "fair-list") return { kind: "list" };
+  if (r?.kind === "fair-symbol") return { kind: "symbol", symbol: r.symbol! };
   return null;
 }
 
 const BAZAAR_DESC_LIST = "NAVigator fair values for Coinbase tokenized stocks on Base. One row per stock: Aerodrome pool vs 24/7 Hyperliquid fair value, gap in bps, and a Fair Swap link. No path parameters. Not available to US persons.";
 const BAZAAR_DESC_SYMBOL = "NAVigator fair value for a Coinbase tokenized stock on Base. Compares the Aerodrome pool to 24/7 Hyperliquid fair value, with NAV, dividend and identity checks and a net quote after costs. Path parameter: symbol (for example NVDAc). Use before swapping, especially when US markets are closed. Not available to US persons.";
+const BAZAAR_DESC_CHECK = "Pre-trade check for a Coinbase tokenized stock on Base. Is this Aerodrome swap above or below 24/7 Hyperliquid fair value after pool fee, price impact and gas? Returns go, caution, no-go or block, plus the all-in edge in bps, session, NAV staleness and dividend flags. Query: side (buy|sell), amount. Path: symbol (for example NVDAc). Not available to US persons.";
+const BAZAAR_DESC_SNAPSHOT = "Batch snapshot of all Coinbase tokenized stocks NAVigator covers on Base (about 30 names). Each row: 24/7 Hyperliquid fair vs the Aerodrome pool, all-in net edge at $1,000, a go/no-go for a default buy, session and dividend flags. One paid call instead of polling each symbol. Not available to US persons.";
+const BAZAAR_DESC_AFTERHOURS = "Weekend and after-hours board for Coinbase tokenized stocks on Base. Official NAV feeds are 24/5 and hold the last close; Aerodrome still trades. Returns a confidence and staleness summary, live 24/7 fair vs pool gaps, and historical closed-hours sample counts. Query: days (1-14). Not available to US persons.";
 
 const BAZAAR_EXAMPLE_ROW = {
   symbol: "NVDAc",
@@ -103,19 +129,53 @@ const BAZAAR_EXAMPLE_SYMBOL = {
   swapUrl: "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy",
   netEdge: { netBps: -8.3, netUsd: -0.83, notionalUsd: 1000, hedged: true, execGapBps: -4.0, at: "2026-12-01T10:38:30.000Z" },
 };
+const BAZAAR_EXAMPLE_CHECK = {
+  decision: "go",
+  reason: "all-in is 4.2 bps cheaper than 24/7 fair after costs",
+  thresholdBps: 0.5,
+  symbol: "NVDAc",
+  side: "buy",
+  amountUsd: 1000,
+  fair: 157.1495,
+  fairSource: "HL_MID",
+  allInVsFairBps: -4.2,
+  midVsFairBps: -4.0,
+  pendingCorporate: false,
+  session: { marketOpen: false, phase: "closed", label: "markets closed, NAV held" },
+  checks: { verdict: "ok", blockReason: null },
+  swapUrl: "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy",
+};
+const BAZAAR_EXAMPLE_SNAPSHOT = {
+  timestamp: "2026-12-01T10:38:30.000Z",
+  block: 64655674,
+  session: { marketOpen: false, phase: "closed" },
+  count: 1,
+  notionalUsd: 1000,
+  counts: { go: 1, caution: 0, "no-go": 0, block: 0 },
+  stocks: [{ symbol: "NVDAc", fair: 157.1495, fairSource: "HL_MID", poolPrice: 157.0862, gapBps: -4.0, netBps: -4.2, notionalUsd: 1000, decision: "go", reason: "all-in is 4.2 bps cheaper than 24/7 fair after costs", paused: false, pendingDividend: false, pendingBps: null, flags: ["NAV_HELD"], swapUrl: "https://navigator-stocks.up.railway.app/swap?symbol=NVDAc&side=buy" }],
+};
+const BAZAAR_EXAMPLE_AFTERHOURS = {
+  label: "After hours: Fair Swap while US stock markets are closed",
+  session: { marketOpen: false, phase: "closed" },
+  days: 7,
+  confidence: { level: "high", marketOpen: false, phase: "closed", stocks: 30, stocksWithFair: 30, officialNavHeld: 30, staleOfficialNav: 0, liveGaps: 12, poolSamples: 840, days: 7, reasons: ["HIP-3 mid × multiplier fair is live while official NAV feeds are 24/5."] },
+  now: [BAZAAR_EXAMPLE_ROW],
+};
 
-function httpGetSchema(pathParamsSchema?: Record<string, unknown>) {
+function httpGetSchema(opts?: { pathParamsSchema?: Record<string, unknown>; queryParamsSchema?: Record<string, unknown> }) {
+  const inputProps: Record<string, unknown> = {
+    type: { type: "string", const: "http" },
+    method: { type: "string", enum: ["GET", "HEAD", "DELETE"] },
+  };
+  if (opts?.pathParamsSchema) inputProps.pathParams = { type: "object", ...opts.pathParamsSchema };
+  if (opts?.queryParamsSchema) inputProps.queryParams = { type: "object", ...opts.queryParamsSchema };
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     type: "object",
     properties: {
       input: {
         type: "object",
-        properties: {
-          type: { type: "string", const: "http" },
-          method: { type: "string", enum: ["GET", "HEAD", "DELETE"] },
-          ...(pathParamsSchema ? { pathParams: { type: "object", ...pathParamsSchema } } : {}),
-        },
+        properties: inputProps,
         required: ["type", "method"],
         additionalProperties: false,
       },
@@ -132,44 +192,87 @@ function httpGetSchema(pathParamsSchema?: Record<string, unknown>) {
   };
 }
 
-/** x402 v2 bazaar discovery metadata for Agentic Market indexing (no SDK). Empty object when the URL is not a paid fair-value route. */
+const SYMBOL_PARAM = {
+  properties: { symbol: { type: "string", description: "Coinbase tokenized stock symbol, for example NVDAc" } },
+  required: ["symbol"],
+};
+const CHECK_QUERY = {
+  properties: {
+    side: { type: "string", enum: ["buy", "sell"], description: "Swap direction. Defaults to buy." },
+    amount: { type: "string", description: "Human-unit input size (USDC for a buy, tokens for a sell). Defaults to 1000." },
+  },
+};
+const AFTERHOURS_QUERY = {
+  properties: { days: { type: "string", description: "Lookback in days for closed-hours pool samples, 1-14. Defaults to 7." } },
+};
+
+function routeDescription(route: PaidRoute | null): string {
+  if (!route) return BAZAAR_DESC_SYMBOL;
+  if (route.kind === "fair-list") return BAZAAR_DESC_LIST;
+  if (route.kind === "fair-symbol") return BAZAAR_DESC_SYMBOL;
+  if (route.kind === "check") return BAZAAR_DESC_CHECK;
+  if (route.kind === "snapshot") return BAZAAR_DESC_SNAPSHOT;
+  return BAZAAR_DESC_AFTERHOURS;
+}
+
+function routeTags(route: PaidRoute | null): string[] {
+  if (route?.kind === "check") return ["stocks", "fair-value", "base", "pre-trade"];
+  if (route?.kind === "snapshot") return ["stocks", "fair-value", "base", "batch"];
+  if (route?.kind === "afterhours") return ["stocks", "fair-value", "base", "after-hours"];
+  return ["stocks", "fair-value", "base"];
+}
+
+/** x402 v2 bazaar discovery metadata for Agentic Market indexing (no SDK). Empty object when the URL is not a paid route. */
 export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
-  const route = paidFairRoute(resourceUrl);
+  const route = paidRoute(resourceUrl);
   if (!route) return {};
-  if (route.kind === "list") {
+  if (route.kind === "fair-list") {
+    return { bazaar: { info: { input: { type: "http", method: "GET" }, output: { type: "json", example: BAZAAR_EXAMPLE_LIST } }, schema: httpGetSchema() } };
+  }
+  if (route.kind === "fair-symbol") {
+    const symbol = route.symbol ?? "NVDAc";
     return {
       bazaar: {
         info: {
-          input: { type: "http", method: "GET" },
-          output: { type: "json", example: BAZAAR_EXAMPLE_LIST },
+          input: { type: "http", method: "GET", pathParams: { symbol } },
+          output: { type: "json", example: { ...BAZAAR_EXAMPLE_SYMBOL, symbol, swapUrl: `https://navigator-stocks.up.railway.app/swap?symbol=${encodeURIComponent(symbol)}&side=buy` } },
         },
-        schema: httpGetSchema(),
+        schema: httpGetSchema({ pathParamsSchema: SYMBOL_PARAM }),
+        routeTemplate: "/api/x402/fair/:symbol",
       },
     };
+  }
+  if (route.kind === "check") {
+    const symbol = route.symbol ?? "NVDAc";
+    return {
+      bazaar: {
+        info: {
+          input: { type: "http", method: "GET", pathParams: { symbol }, queryParams: { side: "buy", amount: "1000" } },
+          output: { type: "json", example: { ...BAZAAR_EXAMPLE_CHECK, symbol, swapUrl: `https://navigator-stocks.up.railway.app/swap?symbol=${encodeURIComponent(symbol)}&side=buy` } },
+        },
+        schema: httpGetSchema({ pathParamsSchema: SYMBOL_PARAM, queryParamsSchema: CHECK_QUERY }),
+        routeTemplate: "/api/x402/check/:symbol",
+      },
+    };
+  }
+  if (route.kind === "snapshot") {
+    return { bazaar: { info: { input: { type: "http", method: "GET" }, output: { type: "json", example: BAZAAR_EXAMPLE_SNAPSHOT } }, schema: httpGetSchema() } };
   }
   return {
     bazaar: {
       info: {
-        input: {
-          type: "http",
-          method: "GET",
-          pathParams: { symbol: route.symbol },
-        },
-        output: { type: "json", example: { ...BAZAAR_EXAMPLE_SYMBOL, symbol: route.symbol, swapUrl: `https://navigator-stocks.up.railway.app/swap?symbol=${encodeURIComponent(route.symbol)}&side=buy` } },
+        input: { type: "http", method: "GET", queryParams: { days: "7" } },
+        output: { type: "json", example: BAZAAR_EXAMPLE_AFTERHOURS },
       },
-      schema: httpGetSchema({
-        properties: { symbol: { type: "string", description: "Coinbase tokenized stock symbol, for example NVDAc" } },
-        required: ["symbol"],
-      }),
-      routeTemplate: "/api/x402/fair/:symbol",
+      schema: httpGetSchema({ queryParamsSchema: AFTERHOURS_QUERY }),
     },
   };
 }
 
 export function paymentRequired(c: X402Cfg, resourceUrl: string, error: string, description?: string) {
-  const route = paidFairRoute(resourceUrl);
-  const desc = description ?? (route?.kind === "list" ? BAZAAR_DESC_LIST : BAZAAR_DESC_SYMBOL);
-  return { x402Version: 2, error, resource: { url: resourceUrl, description: desc, mimeType: "application/json", serviceName: "NAVigator", tags: ["stocks", "fair-value", "base"] }, accepts: [requirements(c)!], extensions: bazaarExtensions(resourceUrl) };
+  const route = paidRoute(resourceUrl, c.amount);
+  const desc = description ?? routeDescription(route);
+  return { x402Version: 2, error, resource: { url: resourceUrl, description: desc, mimeType: "application/json", serviceName: "NAVigator", tags: routeTags(route) }, accepts: [requirements(c, route?.amount)!], extensions: bazaarExtensions(resourceUrl) };
 }
 export const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
 export const unb64 = <T = any>(s: string): T => JSON.parse(Buffer.from(s, "base64").toString("utf8"));
@@ -177,7 +280,7 @@ export const unb64 = <T = any>(s: string): T => JSON.parse(Buffer.from(s, "base6
 /** Public description of the payment state for docs / response bodies. */
 export function paymentInfo(c: X402Cfg) {
   if (!c.payTo) return { status: "coming soon", x402: false, freeTier: `${c.freePerMin} calls per minute per IP`, note: c.pending ? `Pay-per-call over x402 (USDC on Base): treasury is set, ${c.pending}.` : "Pay-per-call over x402 (USDC on Base) switches on once the treasury address is configured." };
-  return { status: "live", x402: true, version: 2, scheme: "exact", network: c.network, asset: USDC[c.network].asset, priceAtomic: c.amount, priceUsd: Number(c.amount) / 1e6, payTo: c.payTo, paidEndpoints: ["/api/x402/fair", "/api/x402/fair/{symbol}"], freePerMin: c.freePerMin, freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402` };
+  return { status: "live", x402: true, version: 2, scheme: "exact", network: c.network, asset: USDC[c.network].asset, priceAtomic: c.amount, priceUsd: Number(c.amount) / 1e6, payTo: c.payTo, paidEndpoints: ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours"], pricesUsd: { "/api/x402/fair": Number(c.amount) / 1e6, "/api/x402/fair/{symbol}": Number(c.amount) / 1e6, "/api/x402/check/{symbol}": 0.005, "/api/x402/snapshot": 0.01, "/api/x402/afterhours": 0.005 }, freePerMin: c.freePerMin, freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402; /api/check/{symbol}: 2 calls per minute per IP, then 402` };
 }
 
 function sameReq(a: any, r: any) {
@@ -227,7 +330,8 @@ export async function gate(c: X402Cfg, headers: Record<string, string | string[]
     if (overFree) return { kind: "deny", status: 429, headers: { "Retry-After": "60" }, body: { error: "free tier: rate limited, try again in a minute", payments: paymentInfo(c) } };
     return { kind: "free" };
   }
-  const req = requirements(c)!;
+  const route = paidRoute(resourceUrl, c.amount);
+  const req = requirements(c, route?.amount)!;
   if (!sigStr) {
     if (!overFree) return { kind: "free" };
     const pr = paymentRequired(c, resourceUrl, "PAYMENT-SIGNATURE header is required");
