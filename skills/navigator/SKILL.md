@@ -58,6 +58,9 @@ Check these fields in `/api/fair/{symbol}`:
 - `corporateAction`: if a dividend is pending (`pendingNow: true`), the stock trades ex-dividend while the token's
   multiplier has not changed yet, so fair value reads low by about `pendingBps`. Use `dividendAdjustedFair` instead.
 
+For a single go / no-go after costs, `GET /api/check/NVDAc?side=buy&amount=1000` (free, 2/min) or the paid twin
+`/api/x402/check/NVDAc` returns `decision` (`go`, `caution`, `no-go`, `block`) and `allInVsFairBps`.
+
 ## Net edge for the user's exact size
 
 ```bash
@@ -111,10 +114,17 @@ edge for a size), `get_trade_checks` (issuer list, look-alike, keldrin; `block` 
 
 ## Limits and payment
 
-x402 pay-per-call is **live**: `GET https://navigator-stocks.up.railway.app/api/x402/fair/{symbol}` (or `/api/x402/fair`
-for every stock) costs **$0.001 USDC on Base** per call. It answers **HTTP 402** with an x402 v2 `PAYMENT-REQUIRED` header
-(exact scheme, USDC on Base mainnet, settled by the Coinbase CDP facilitator). A Bankr agent can pay it with its x402
-support; retry with the `PAYMENT-SIGNATURE` header. `/api/fair` stays free for 10 calls per minute per IP, then asks for
-the same payment. See `references/api.md` for the full response.
+MCP and the free HTTP hooks stay free: `/api/fair` (10 calls/min/IP, then 402), `/api/check/{symbol}` (2/min, then 402;
+go / caution / no-go / block after costs), `/api/afterhours` (weekend board with a confidence flag).
+
+Paid x402 twins (USDC on Base, always HTTP 402 until paid, exact scheme, CDP facilitator). A Bankr agent can pay with
+its x402 support and retry with the `PAYMENT-SIGNATURE` header:
+
+- `GET /api/x402/fair/{symbol}` — $0.001 — fair value for one stock (or `/api/x402/fair` for the list)
+- `GET /api/x402/check/{symbol}?side=buy&amount=1000` — $0.005 — pre-trade go / caution / no-go / block after fee, impact and gas
+- `GET /api/x402/snapshot` — $0.01 — all ~30 names, net edge at $1,000, a default-buy decision
+- `GET /api/x402/afterhours?days=7` — $0.005 — after-hours board plus confidence and staleness
+
+See `references/api.md` for the full response shapes.
 
 Not investment advice. Prices move between the quote and the swap.

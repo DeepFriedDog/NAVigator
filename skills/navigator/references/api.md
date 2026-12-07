@@ -6,7 +6,11 @@ Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key. `/a
 |---|---|
 | `GET /api/fair` | Every supported stock: `symbol, fair, poolPrice, gapBps, fairSource, swapUrl` |
 | `GET /api/fair/{symbol}` | One stock, full record (below). `symbol` = `NVDAc`, `NVDA` or the token address |
-| `GET /api/x402/fair/{symbol}`, `GET /api/x402/fair` | Same data, paid: $0.001 USDC on Base per call over x402 (always 402 until paid) |
+| `GET /api/check/{symbol}` | Pre-trade go / caution / no-go / block after costs (free, 2/min then 402). Query: `side`, `amount` |
+| `GET /api/x402/fair/{symbol}`, `GET /api/x402/fair` | Same data as `/api/fair`, paid: $0.001 USDC on Base per call over x402 (always 402 until paid) |
+| `GET /api/x402/check/{symbol}` | Paid pre-trade check, $0.005 |
+| `GET /api/x402/snapshot` | Paid batch of all ~30 names with net edge and a default-buy decision, $0.01 |
+| `GET /api/x402/afterhours` | Paid after-hours board + confidence, $0.005 |
 | `GET /api/x402` | Payment status (`live`, price, network, payTo, facilitator health) |
 | `POST /mcp` | MCP server (JSON-RPC 2.0, Streamable HTTP, stateless) |
 | `GET /alerts/feed.xml?symbol=NVDAc&bps=30` | Atom feed of below-fair alerts (`symbol=*` for any stock) |
