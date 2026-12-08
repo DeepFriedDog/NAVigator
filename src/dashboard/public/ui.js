@@ -21,7 +21,7 @@ const sessionShort = (s) => (s?.sessionLabel || "").split(" (")[0] || (s?.market
 async function sessionBadge() {
   try {
     const s = await fetch("/api/session").then(r => r.json()); const st = $("status"); if (!st || !s?.phase) return;
-    let b = $("sessBadge"); if (!b) { b = document.createElement("a"); b.id = "sessBadge"; b.href = "/afterhours"; b.style.marginRight = "8px"; st.parentNode.insertBefore(b, st); }
+    let b = $("sessBadge"); if (!b) { b = document.createElement("a"); b.id = "sessBadge"; b.href = "/#guard"; b.style.marginRight = "8px"; st.parentNode.insertBefore(b, st); }
     b.className = `pill ${s.phase === "open" ? "ok" : "warn"} hide-sm`; b.textContent = s.phase === "open" ? "● US market open" : s.phase === "closed" ? "◐ Markets closed · Fair Swap open" : "◐ US off-hours · Fair Swap open"; b.title = s.why || "";
   } catch { }
 }

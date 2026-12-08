@@ -4,105 +4,181 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#0A0D13" />
-<title>NAVigator · tokenized stocks vs fair value on Base</title>
-<meta name="description" content="How far each Aerodrome tokenized-stock pool on Base is from the 24/7 Hyperliquid fair value, right now." />
-<link rel="icon" href="data:image/svg+xml,<svg width='26' height='26' viewBox='0 0 26 26' aria-hidden='true'><rect x='1' y='1' width='24' height='24' rx='7' fill='%2318202C' stroke='%233A4558'/><path d='M5 15.5h16' stroke='%23E9EDF3' stroke-width='1.6' stroke-linecap='round'/><path d='M13 5.5l3.2 8.2h-6.4z' fill='%234C8DFF'/><circle cx='13' cy='15.5' r='1.9' fill='%23E9EDF3'/></svg>" />
+<title>NAVigator · check a tokenized-stock swap against fair value on Base</title>
+<meta name="description" content="Before you swap a Coinbase tokenized stock on Base: the executable Aerodrome price at your size vs 24/7 fair value, as OK, WARN or BLOCK with reasons." />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="/tokens.css" />
 <link rel="stylesheet" href="/app.css" />
+<style>
+main{max-width:980px;margin:0 auto;padding:0 var(--s-5) var(--s-10)}
+section.blk{margin-top:var(--s-8)}
+.hero-h{margin:var(--s-8) 0 var(--s-4)} .hero-h h1{font:650 24px/1.25 var(--f-sans);margin:0 0 6px} .hero-h p{margin:0;color:var(--c-text-2);font:var(--t-small);max-width:66ch}
+.gform{display:grid;grid-template-columns:2fr 1.3fr 1.4fr auto;gap:var(--s-3);align-items:end}
+.gform label{display:block;font:var(--t-cap);color:var(--c-text-3);margin-bottom:6px}
+.presets{display:flex;gap:6px;margin-top:6px}.presets a{font:500 12px/1 var(--f-mono);color:var(--c-text-2);text-decoration:none;border:1px solid var(--c-line-strong);border-radius:var(--r-pill);padding:4px 8px}.presets a:hover{color:var(--c-text)}
+.verdict{display:flex;align-items:center;gap:var(--s-4);margin-top:var(--s-5);padding:var(--s-4) var(--s-5);border-radius:var(--r-lg);border:1px solid var(--c-line-strong);background:var(--c-raised)}
+.verdict .big{font:700 40px/1 var(--f-mono);letter-spacing:.02em;min-width:5.2ch}
+.verdict.ok{border-color:#1E5A4C;background:var(--c-better-tint)} .verdict.ok .big{color:var(--c-ok)}
+.verdict.warn{border-color:var(--c-warn-line);background:var(--c-warn-tint)} .verdict.warn .big{color:var(--c-warn)}
+.verdict.block{border-color:var(--c-danger-line);background:var(--c-danger-tint)} .verdict.block .big{color:var(--c-danger)}
+.verdict .why{font:var(--t-body);color:var(--c-text)} .verdict .why small{display:block;color:var(--c-text-2);font:var(--t-small);margin-top:4px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s-3);margin-top:var(--s-4)}
+.kpi{background:var(--c-inset);border:1px solid var(--c-line);border-radius:var(--r-md);padding:var(--s-3)} .kpi .v{font:var(--t-num-lg);margin-top:4px} .kpi .s{font:var(--t-cap);color:var(--c-text-3);margin-top:4px}
+ul.reasons{list-style:none;margin:var(--s-4) 0 0;padding:0;display:grid;gap:6px}
+ul.reasons li{display:flex;gap:10px;align-items:baseline;font:var(--t-small);color:var(--c-text-2)}
+ul.reasons .lv{flex:0 0 auto;font:600 11px/1 var(--f-mono);padding:4px 6px;border-radius:var(--r-sm);border:1px solid var(--c-line-strong);color:var(--c-text-3);text-transform:uppercase}
+ul.reasons .lv.block{color:var(--c-danger);border-color:var(--c-danger-line)} ul.reasons .lv.warn{color:var(--c-warn);border-color:var(--c-warn-line)}
+.gfoot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-top:var(--s-4);font:var(--t-cap);color:var(--c-text-3)}
+.secth{display:flex;align-items:end;justify-content:space-between;gap:var(--s-3);margin-bottom:var(--s-3)} .secth h2{font:var(--t-h1);margin:0} .secth .sub{margin-top:4px}
+#q{max-width:260px}
+table.cov{width:100%;border-collapse:collapse;font:var(--t-small)}
+table.cov th{font:var(--t-cap);color:var(--c-text-3);text-align:left;padding:8px 10px;border-bottom:1px solid var(--c-line)}
+table.cov td{padding:9px 10px;border-bottom:1px solid var(--c-line);white-space:nowrap} table.cov tr{cursor:pointer} table.cov tbody tr:hover{background:var(--c-raised)}
+table.cov .r{text-align:right} .covwrap{max-height:520px;overflow:auto;border:1px solid var(--c-line-strong);border-radius:var(--r-lg);background:var(--c-surface)}
+table.cov thead th{position:sticky;top:0;background:var(--c-surface)}
+.tag{font:500 11.5px/1 var(--f-sans);padding:4px 8px;border-radius:var(--r-pill);border:1px solid var(--c-line-strong);color:var(--c-text-2)} .tag.thin{color:var(--c-warn);border-color:var(--c-warn-line)} .tag.none{color:var(--c-text-3)}
+.below{color:var(--c-below)} .above{color:var(--c-above)} .at{color:var(--c-at-fair)}
+.dev{display:grid;grid-template-columns:1.2fr 1fr;gap:var(--s-4)}
+table.ep{width:100%;border-collapse:collapse;font:var(--t-small)} table.ep td{padding:7px 0;border-bottom:1px solid var(--c-line);vertical-align:top} table.ep td:last-child{text-align:right;white-space:nowrap;color:var(--c-text-2)}
+pre.cfg{margin:0;background:var(--c-inset);border:1px solid var(--c-line);border-radius:var(--r-md);padding:var(--s-3);font:12.5px/1.5 var(--f-mono);color:var(--c-text);white-space:pre-wrap;word-break:break-all}
+.go button{width:100%}
+table.ep code{word-break:normal;overflow-wrap:anywhere}
+.copy{min-height:32px;font-size:13px;padding:0 12px;margin-top:8px}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:var(--s-3)}
+.traction{margin-top:var(--s-4);font:var(--t-small);color:var(--c-text-2)} .traction b{font:var(--t-num);color:var(--c-text)}
+.foot{max-width:980px;margin:0 auto;padding:var(--s-6) var(--s-5) var(--s-8);display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:space-between;font:var(--t-cap);color:var(--c-text-3)}
+@media (max-width:760px){.gform{grid-template-columns:1fr 1fr}.gform .tk{grid-column:1/-1}.gform .go{grid-column:1/-1}.kpis{grid-template-columns:1fr 1fr}.dev{grid-template-columns:1fr}.hide-m{display:none}}
+@media (max-width:480px){main{padding:0 var(--s-4) var(--s-8)}.verdict{flex-direction:column;align-items:flex-start;gap:8px}.verdict .big{font-size:34px}#q{max-width:none}.secth{flex-direction:column;align-items:stretch}.top nav.tabs{display:none}}
+</style>
 </head>
 <body>
-<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/" class="on" aria-current="page">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/afterhours">After hours</a><a href="/alerts">Alerts</a><a href="/paper">Paper trading</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
-<div class="pagehead"><h1>How far each pool is from fair, right now</h1><p>NAVigator compares every Aerodrome tokenized-stock pool with the 24/7 Hyperliquid fair value. The agent here is read-only: it plans, it never sends.</p></div>
-<div class="grid3" id="grid"><section class="card full"><div class="skel" style="height:18px;width:40%"></div><div class="skel" style="height:90px;margin-top:12px"></div></section></div>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="#guard" class="on">Swap guard</a><a href="#coverage">Coverage</a><a href="#developers">Developers</a><a href="/swap">Fair Swap</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<main>
+<section id="guard">
+  <div class="hero-h"><h1>Check a swap before you make it</h1><p>Pick a Coinbase tokenized stock on Base, a side and a size. NAVigator quotes the Aerodrome pool at that size and compares the executable price with 24/7 fair value (Hyperliquid perp × share multiplier).</p></div>
+  <div class="card">
+    <form class="gform" id="gf" autocomplete="off">
+      <div class="tk"><label for="tok">Token</label><input id="tok" list="toks" placeholder="NVDA, $NVDA, NVDAc or 0x…" value="NVDAc" spellcheck="false" /><datalist id="toks"></datalist></div>
+      <div><label>Side</label><div class="seg" role="group" aria-label="Side"><button type="button" id="sBuy" class="on">Buy</button><button type="button" id="sSell">Sell</button></div></div>
+      <div><label for="size">Size (USD)</label><input id="size" inputmode="decimal" value="1000" /><div class="presets"><a href="#" data-v="100">$100</a><a href="#" data-v="1000">$1k</a><a href="#" data-v="5000">$5k</a></div></div>
+      <div class="go"><button type="submit" id="chk">Check</button></div>
+    </form>
+    <div id="gout"><div class="skel" style="height:84px;margin-top:20px"></div></div>
+  </div>
+</section>
 
-<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/fills">Best fills</a> · <a href="/afterhours">After hours</a> · <a href="/proof">Proof</a> · <a href="/paper">Paper trading</a> · <a href="/paper-lp">Paper LP</a> · <a href="/treasury">Treasury</a> · <a href="/agents">Agents API</a> · <a href="https://docs.base.org/specifications/builder-codes/">Base Builder Codes</a></span></footer>
-<nav class="tabbar" aria-label="Main"><a href="/" class="on" aria-current="page"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
+<section class="blk" id="coverage">
+  <div class="secth"><div><h2>Coverage</h2><div class="sub" id="covsub">Loading…</div></div><input id="q" type="search" placeholder="Search tokens" aria-label="Search tokens" /></div>
+  <div class="covwrap"><table class="cov"><thead><tr><th>Token</th><th class="r">Fair value</th><th class="r hide-m">Pool mid</th><th>Pool vs fair</th><th class="hide-m">Pool</th></tr></thead><tbody id="covb"></tbody></table></div>
+  <div class="cap" style="margin-top:8px">Pool vs fair uses the pool mid. A thin pool's mid is not a price you can trade at; tap a row to check the executable price.</div>
+</section>
+
+<section class="blk" id="developers">
+  <div class="secth"><div><h2>Developers</h2><div class="sub">Same checks over HTTP, MCP and x402 (pay per call in USDC on Base). Not available to US persons.</div></div></div>
+  <div class="dev">
+    <div class="card"><table class="ep" id="eps"><tbody><tr><td>Loading…</td><td></td></tr></tbody></table>
+      <div class="traction" id="traction"></div>
+    </div>
+    <div class="card"><div class="cap" style="margin-bottom:8px">MCP config (Streamable HTTP, free, read-only)</div><pre class="cfg" id="mcpcfg"></pre><button class="ghost copy" id="cp" type="button">Copy</button>
+      <div class="cap" style="margin:16px 0 8px">Paid guard (answers 402 with x402 payment requirements)</div><pre class="cfg" id="curl"></pre>
+      <div class="links"><a class="pill" href="https://github.com/DeepFriedDog/NAVigator">GitHub</a><a class="pill" href="/openapi.json">OpenAPI</a><a class="pill" href="/llms.txt">llms.txt</a><a class="pill" href="/.well-known/x402">x402 manifest</a><a class="pill" href="/skill.md">Agent skill</a><a class="pill" href="/api/paid-calls">Paid calls (JSON)</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot"><span>Price-quality check only, not investment advice. NAVigator takes no fee and never holds funds. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/swap">Fair Swap</a> · <a href="/proof">Proof</a></span></footer>
 <script src="/ui.js"></script>
 <script>
-function spark(sym, h) {
-  if (!h || h.length < 2) return `<div class="cap" style="margin-top:12px">History starts collecting soon.</div>`;
-  const xs = h.map(p => p.t), ys = h.flatMap(p => [p.dex, p.fair].filter(v => v));
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), W = 360, H = 56;
-  const X = t => ((t - x0) / Math.max(1, x1 - x0)) * W, Y = v => H - 4 - ((v - y0) / Math.max(1e-9, y1 - y0)) * (H - 8);
-  const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${h.filter(p => p[k]).map(p => X(p.t).toFixed(1) + "," + Y(p[k]).toFixed(1)).join(" ")}"/>`;
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${sym} pool vs fair, last 4 hours">${line("fair", "#E9EDF3")}${line("dex", "#4C8DFF")}</svg><div class="cap" style="display:flex;justify-content:space-between;gap:8px"><span><span style="color:#4C8DFF">━</span> pool <span style="color:#E9EDF3;margin-left:8px">━</span> fair</span><span>last 4 h · $ axis not from 0</span></div>`;
-}
-const sb = (v) => v == null ? "\u2013" : `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${fmt(Math.abs(v), 1)}`;
-function execRows(n) {
-  const x = n.executable; if (!x || !x.sizes) return "";
-  const rows = x.sizes.map(s => `<tr><td>$${s.usd.toLocaleString()}</td><td class="r n">${sb(s.buy?.vsFairBps)}</td><td class="r n">${sb(s.sell?.vsFairBps)}</td></tr>`).join("");
-  return `<div class="cap" style="margin-top:12px">Executable vs fair <span class="sub">(buy: + = pay more than fair \u00b7 sell: + = receive more than fair; fee + price impact included)</span></div>
-  <table class="kv"><thead><tr><th>Size</th><th class="r">Buy</th><th class="r">Sell</th></tr></thead><tbody>${rows}</tbody></table>
-  ${x.thinPool ? `<div class="warn sub" style="margin-top:6px">\u26a0 Thin pool: ${esc(x.thinReason || "one side of the pool is thin")}. Pool mid vs fair ${sb(n.fair?.dexVsFairBps)} bps is not a tradable premium.</div>` : ""}`;
-}
-function card(n, hist, sim, pl) {
-  const e = (side, usd) => n.exec.find(x => x.side === side && x.usd === usd);
-  const q = n.quote, f = n.fair, hl = n.hl || {}, b = f.dexVsFairBps;
-  return `<section class="card"><h2>${n.symbol} <a class="pill" href="/swap?symbol=${n.symbol}">Swap →</a></h2>
-  ${n.executable?.thinPool
-    ? `<div class="cap">Pool vs fair now</div><div class="bigedge"><span class="v" style="font-size:26px">Thin pool</span><span class="dir at">mid ${sb(b)} bps \u00b7 not executable</span></div>`
-    : `<div class="cap">Pool vs fair now</div><div class="bigedge"><span class="v">${fmt(Math.abs(b ?? 0), 1)}<small style="font-size:14px;color:var(--c-text-2)"> bps</small></span><span class="dir ${dirCls(b)}">${dirWord(b)}</span></div>`}
-  ${execRows(n)}
-  ${n.paused ? '<div class="warn sub">⚠ Paused by the issuer</div>' : ""}
-  <div class="prices" style="margin-top:12px"><span>Pool<b>$${fmt(n.dexMid)}</b></span><span>Fair<b>$${fmt(f.price)}</b></span><span>NAV<b>$${fmt(n.nav.price)} <span class="${n.nav.fresh ? "ok" : "warn"}" style="font:var(--t-cap)">${n.nav.fresh ? "fresh" : "stale"}</span></b></span></div>
-  ${spark(n.symbol, hist)}
-  <details class="more"><summary>Market detail <span class="val">fee ${fmt(n.poolMeta.feePips / 100, 2)} bps</span></summary><div class="body"><table class="kv">
-   <tr><td>Executable buy / sell $1k</td><td>$${fmt(e("buy", 1000)?.avgPx)} / $${fmt(e("sell", 1000)?.avgPx)}</td></tr>
-   <tr><td>Executable buy / sell $5k</td><td>$${fmt(e("buy", 5000)?.avgPx)} / $${fmt(e("sell", 5000)?.avgPx)}</td></tr>
-   <tr><td>Fair source</td><td>${esc(f.source)}</td></tr>
-   <tr><td>HIP-3 mid / oracle</td><td>$${fmt(hl.mid)} / $${fmt(hl.oracle)}</td></tr>
-   <tr><td>HIP-3 funding</td><td>${fmt(hl.fundingAnnPct, 1)}%/yr</td></tr>
-   <tr><td>Multiplier · coin</td><td>${fmt(n.multiplier, 4)} · ${esc(n.hlCoin)}</td></tr>
-   <tr><td>Pool contract</td><td><a href="https://basescan.org/address/${n.pool}" target="_blank" rel="noopener">${n.pool.slice(0, 6)}…${n.pool.slice(-4)} ↗</a></td></tr>
-   <tr><td colspan=2 class="cap" style="text-align:left">NAV (${esc(n.nav.source)}): ${esc(n.nav.reason)}${n.nav.ageSec != null ? ` · age ${Math.round(n.nav.ageSec / 60)} min` : ""}</td></tr>
-   ${f.flags.length ? `<tr><td>Flags</td><td class="warn">⚠ ${esc(f.flags.join(", "))}</td></tr>` : ""}
-  </table></div></details>
-  <details class="more" style="margin-top:0"><summary>Agent plan <span class="val">dry run · never sent</span></summary><div class="body"><table class="kv">
-   <tr><td>Proposed LP range</td><td>${q.status === "QUOTE" ? `$${fmt(q.lowerPx)} – $${fmt(q.upperPx)} (±${fmt(q.halfWidthBps, 0)} bps)` : `<span class="warn">⚠ Pause: ${esc(q.reason)}</span>`}</td></tr>
-   <tr><td>Hedge for $2,000 position</td><td>${n.hedgeExample ? `${n.hedgeExample.action} ${fmt(Math.abs(n.hedgeExample.tradeShares), 3)} sh` : "–"}</td></tr>
-   <tr><td>Agent plan</td><td>${pl && pl.status === "DRY_RUN" ? `mint ${fmt(pl.deposit.usdc, 0)} USDC + ${fmt(pl.deposit.stock, 3)} ${n.symbol}` : "–"}</td></tr>
-  </table><div class="note">${pl && pl.status === "DRY_RUN" ? `Ticks [${pl.range.lowerTick}, ${pl.range.upperTick}] · ${pl.calldataBytes}-byte unsigned calldata incl. Builder Code suffix. ` : ""}Never sent. No key exists.</div></div></details></section>`;
-}
-function sessionOf(s) { return s.session || (s.marketOpen ? "regular" : "extended"); }
-function sessionBadge(s) {
-  const k = sessionOf(s);
-  if (k === "regular") return { pill: '<span class="pill ok">US market open</span>', text: "Fair value = HIP-3 oracle × multiplier." };
-  if (k === "extended") return { pill: '<span class="pill warn">US off-hours</span>', text: "Fair value = HIP-3 mid × multiplier. The NAV feed is live 24/5 and trusted only within 0.5% of fair." };
-  return { pill: `<span class="pill warn">US market closed (${esc(k)})</span>`, text: "Fair value = HIP-3 mid × multiplier. The NAV feed holds its last print, so it's marked stale." };
-}
-const when = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null; };
-const tz = (() => { try { return new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date()).find(p => p.type === "timeZoneName")?.value ?? ""; } catch { return ""; } })();
-function paper(sim, strategy) {
-  if (!sim || !sim.results) return "";
-  const rows = (rs) => rs.map(r => `<tr><td data-label="Pool">${r.symbol}</td><td class="r n" data-label="Swaps seen">${(r.swapsSeen || 0).toLocaleString()}</td><td class="r n" data-label="Volume">$${fmt((r.volumeUsd || 0) / 1e6, 2)}M</td><td class="r n" data-label="Fees">${usd(r.fees)}</td><td class="r n" data-label="Net"><b>${usd(r.total)}</b></td><td class="r n" data-label="Net at 2× costs">${usd(r.stressTotal)}</td></tr>`).join("");
-  const short = (rs) => `<table class="stack"><thead><tr><th>Pool</th><th class="r">Swaps seen</th><th class="r">Volume</th><th class="r">Fees</th><th class="r">Net</th><th class="r">Net at 2× costs</th></tr></thead><tbody>${rows(rs)}</tbody></table>`;
-  const full = (rs) => `<table class="stack"><thead><tr><th>Pool</th><th class="r">Fee bps</th><th class="r">LP Δ</th><th class="r">Hedge</th><th class="r">Costs</th><th class="r">Net</th></tr></thead><tbody>${rs.map(r => `<tr><td data-label="Pool">${r.symbol}</td><td class="r n" data-label="Fee bps">${fmt(r.medianImpliedFeeBps, 2)}</td><td class="r n" data-label="LP Δ">${usd(r.lpMtm)}</td><td class="r n" data-label="Hedge">${usd(r.hedgePnl)}</td><td class="r n" data-label="Costs">${usd(-((r.hedgeFees || 0) + (r.gas || 0) + (r.rebalSwap || 0)))}</td><td class="r n" data-label="Net"><b>${usd(r.total)}</b></td></tr>`).join("")}</tbody></table>`;
-  const v = sim.variant ? `<div class="cap" style="margin:14px 0 6px">Variant: ${esc(sim.variant.label)}</div>${short(sim.variant.results)}` : "";
-  return `<section class="card full"><h2>Paper track <span class="tagx">Exploratory · not a result</span></h2>
-  <p class="sub" style="margin:0 0 12px">A simulated $2,000 LP position per pool, hedged on HIP-3. ${when(sim.window?.from) ? `Window ${when(sim.window.from)} → ${when(sim.window?.to) ?? "now"}${tz ? ` (${tz})` : ""}.` : "Window: all recorded data."} ${esc(sim.window?.note ?? "")}</p>
-  ${short(sim.results)}
-  ${strategy === "example" ? '<div class="note">LP ranges and hedges on this page use public placeholder parameters. The real strategy config is private.</div>' : ""}
-  <details class="more"><summary>Full breakdown, variant and tonight's GOOGLc recording</summary><div class="body">
-   <p class="sub" style="margin:0 0 8px">Fees come from every observed swap at the fee each swap actually paid.</p>${full(sim.results)}${v}
-   <img class="paper-img" src="/tonight-googlc.png" alt="GOOGLc pool price vs fair value vs NAV during tonight's recording" loading="lazy"/></div></details></section>`;
-}
-async function load() {
+const O = location.origin;
+const sbps = (v) => v == null ? "\u2013" : `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${fmt(Math.abs(v), 1)}`;
+const px = (v) => v == null ? "\u2013" : "$" + fmt(v, v >= 100 ? 2 : v >= 1 ? 3 : 5);
+let side = "buy", rows = [];
+const P = new URLSearchParams(location.search);
+if (P.get("token")) $("tok").value = P.get("token");
+if (P.get("side") === "sell") side = "sell";
+if (P.get("size")) $("size").value = P.get("size");
+function setSide(s) { side = s; $("sBuy").classList.toggle("on", s === "buy"); $("sSell").classList.toggle("on", s === "sell"); }
+setSide(side);
+$("sBuy").onclick = () => { setSide("buy"); check(); }; $("sSell").onclick = () => { setSide("sell"); check(); };
+document.querySelectorAll(".presets a").forEach(a => a.onclick = (e) => { e.preventDefault(); $("size").value = a.dataset.v; check(); });
+$("gf").onsubmit = (e) => { e.preventDefault(); check(); };
+
+const ICON = { ok: "\u2713 OK", warn: "! WARN", block: "\u2715 BLOCK" };
+async function check() {
+  const token = $("tok").value.trim(), size = Number(String($("size").value).replace(/[$,\s]/g, ""));
+  const out = $("gout");
+  if (!token) { out.innerHTML = `<div class="banner warn">Enter a token.</div>`; return; }
+  if (!(size > 0)) { out.innerHTML = `<div class="banner warn">Enter a size in USD.</div>`; return; }
+  history.replaceState(null, "", `?token=${encodeURIComponent(token)}&side=${side}&size=${size}${location.hash}`);
+  $("chk").disabled = true; out.style.opacity = .55;
   try {
-    const [l, sim, plan] = await Promise.all([fetch("/api/latest").then(r => r.json()), fetch("/api/sim").then(r => r.json()).catch(() => null), fetch("/api/plan").then(r => r.json()).catch(() => null)]);
-    const s = l.snapshot;
-    if (!s) { setStatus("Waiting for first snapshot…", l.liveErr || ""); return; }
-    setStatus(`${String(l.source).startsWith("live") ? "Live" : "Demo data"} · ${sessionShort(s)}`, `Data: ${l.source} · Base block ${s.block.toLocaleString()} · ${new Date(s.ts).toLocaleString()} · ${s.sessionLabel || ""} · fair = HIP-3 ${s.marketOpen ? "oracle" : "mid"} × multiplier`, s.tsMs);
-    const plans = (plan && plan.plans) || [], sb = sessionBadge(s);
-    const navv = s.names.filter(n => n.lp !== false).map(n => { const b = n.nav.price ? (n.dexMid - n.nav.price) / n.nav.price * 1e4 : null; return `${n.symbol} ${b == null ? "–" : (b >= 0 ? "+" : "−") + fmt(Math.abs(b), 1) + " bps"}`; }).join(" · ");
-    const banner = `<div class="banner full sess" style="margin:0">${sb.pill}<span>${sb.text} <details><summary>Pool vs NAV</summary> ${navv}</details></span></div>`;
-    $("grid").innerHTML = banner + s.names.filter(n => n.lp !== false).map(n => card(n, l.history[n.symbol], sim, plans.find(p => p.symbol === n.symbol))).join("") + paper(sim, l.strategy);
-  } catch (e) { setStatus("Connection problem", String(e)); }
+    const r = await fetch(`/api/guard?token=${encodeURIComponent(token)}&side=${side}&sizeUsd=${size}`);
+    const g = await r.json();
+    if (r.status === 402) { out.innerHTML = `<div class="banner warn">Free checks are limited to 10 a minute. Try again shortly, or use the paid route below.</div>`; return; }
+    if (!r.ok) { out.innerHTML = `<div class="banner warn">${esc(g.error || "Check failed")}</div>`; return; }
+    render(g);
+  } catch (e) { out.innerHTML = `<div class="banner warn">Could not reach the server.</div>`; }
+  finally { $("chk").disabled = false; out.style.opacity = 1; }
 }
-// keep <details> open across refreshes
-const openSet = new Set();
-document.addEventListener("toggle", (e) => { const d = e.target; if (d.tagName !== "DETAILS") return; const k = d.querySelector("summary")?.textContent + "|" + (d.closest(".card")?.querySelector("h2")?.textContent || ""); d.open ? openSet.add(k) : openSet.delete(k); }, true);
-const _load = load; load = async () => { await _load(); document.querySelectorAll("#grid details").forEach(d => { const k = d.querySelector("summary")?.textContent + "|" + (d.closest(".card")?.querySelector("h2")?.textContent || ""); if (openSet.has(k)) d.open = true; }); };
-load(); setInterval(load, 15000);
+function render(g) {
+  const x = g.executable, head = g.reasons.find(r => r.level === g.verdict) || g.reasons.find(r => r.code === "PRICE_VS_FAIR") || g.reasons[0];
+  const cost = x?.costVsFairBps;
+  const costTxt = cost == null ? "\u2013" : Math.abs(cost) < 0.05 ? "at fair" : cost > 0 ? `${fmt(cost, 1)} bps worse` : `${fmt(-cost, 1)} bps better`;
+  const swapAmt = side === "buy" ? g.sizeUsd : (x?.avgPx ? +(g.sizeUsd / x.avgPx).toFixed(6) : null);
+  const swapLink = x && x.canFill !== false && swapAmt ? `<a href="/swap?symbol=${encodeURIComponent(g.symbol)}&side=${g.side}&amount=${swapAmt}">Open in Fair Swap \u2192</a>` : "";
+  $("gout").innerHTML = `
+  <div class="verdict ${g.verdict}" role="status"><div class="big">${ICON[g.verdict]}</div><div class="why">${esc(head?.text || "")}<small>${esc(g.symbol)} \u00b7 ${g.side} $${fmt(g.sizeUsd, 0)} \u00b7 ${esc(g.pool.note)}</small></div></div>
+  <div class="kpis">
+    <div class="kpi"><div class="cap">Fair value</div><div class="v">${px(g.fairValue.price)}</div><div class="s">${esc(g.fairValue.source === "HL_ORACLE" ? "Hyperliquid oracle" : g.fairValue.source === "HL_MID" ? "Hyperliquid perp mid" : g.fairValue.source || "")}</div></div>
+    <div class="kpi"><div class="cap">Executable avg price</div><div class="v">${x ? px(x.avgPx) : "no pool"}</div><div class="s">${x ? `impact ${sbps(x.priceImpactBps)} bps vs mid` : "fair value only"}</div></div>
+    <div class="kpi"><div class="cap">Executable vs fair</div><div class="v ${cost == null ? "" : cost > 0 ? "warn" : "ok"}">${cost == null ? "\u2013" : sbps(cost) + " bps"}</div><div class="s">${costTxt}</div></div>
+    <div class="kpi"><div class="cap">Suggested limit</div><div class="v">${px(g.suggestedLimitPrice)}</div><div class="s">${esc(g.suggestedLimitBasis || "")}</div></div>
+  </div>
+  <ul class="reasons">${g.reasons.map(r => `<li><span class="lv ${r.level}">${r.level}</span><span>${esc(r.text)}</span></li>`).join("")}</ul>
+  <div class="gfoot"><span>${esc(g.session?.label || "")} \u00b7 thresholds: ok \u2264 ${g.thresholds.okBps} bps, warn \u2264 ${g.thresholds.warnBps} bps worse than fair \u00b7 ${new Date(g.timestamp).toLocaleTimeString()}</span><span>${swapLink}</span></div>`;
+}
+
+async function coverage() {
+  try {
+    const d = await fetch("/api/latest").then(r => r.json()); const s = d.snapshot; if (!s) return;
+    setStatus(sessionShort(s) || "Live", `Snapshot ${new Date(s.tsMs).toLocaleTimeString()}`, s.tsMs);
+    rows = [...(s.names || []).map(n => ({ ...n, hasPool: true })), ...(s.fairOnly || []).map(n => ({ ...n, hasPool: false }))];
+    rows.sort((a, b) => (b.hasPool - a.hasPool) || a.symbol.localeCompare(b.symbol));
+    $("toks").innerHTML = rows.map(n => `<option value="${esc(n.symbol)}">`).join("");
+    const pooled = rows.filter(n => n.hasPool).length;
+    $("covsub").textContent = `${rows.length} tokens \u00b7 ${pooled} with an Aerodrome pool \u00b7 ${rows.length - pooled} fair value only`;
+    draw();
+  } catch { $("covsub").textContent = "Coverage unavailable right now."; }
+}
+function draw() {
+  const q = $("q").value.trim().toLowerCase().replace(/^\$/, "");
+  const vis = rows.filter(n => !q || n.symbol.toLowerCase().includes(q) || (n.token || "").toLowerCase() === q);
+  $("covb").innerHTML = vis.map(n => {
+    const gap = n.fair?.dexVsFairBps, thin = thinOf(n);
+    const gapCell = !n.hasPool ? `<span class="sub">no pool \u00b7 fair value only</span>` : thin ? `<span class="warn">thin pool \u00b7 mid not executable</span>` : `<span class="${dirCls(gap)}">${dirTxt(gap)}</span>`;
+    const tag = !n.hasPool ? `<span class="tag none">no pool</span>` : thin ? `<span class="tag thin">thin pool</span>` : `<span class="tag">pool</span>`;
+    return `<tr data-s="${esc(n.symbol)}"><td><b>${esc(n.symbol)}</b></td><td class="r num">${px(n.fair?.price)}</td><td class="r num hide-m">${n.hasPool ? px(n.dexMid) : "\u2013"}</td><td>${gapCell}</td><td class="hide-m">${tag}</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="sub">No token matches.</td></tr>`;
+}
+$("q").oninput = draw;
+$("covb").onclick = (e) => { const tr = e.target.closest("tr[data-s]"); if (!tr) return; $("tok").value = tr.dataset.s; location.hash = "guard"; window.scrollTo({ top: 0, behavior: "smooth" }); check(); };
+
+async function developers() {
+  const mcp = { mcpServers: { navigator: { type: "http", url: O + "/mcp" } } };
+  $("mcpcfg").textContent = JSON.stringify(mcp, null, 2);
+  $("curl").textContent = `curl -i "${O}/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000"`;
+  $("cp").onclick = async () => { try { await navigator.clipboard.writeText($("mcpcfg").textContent); $("cp").textContent = "Copied"; setTimeout(() => $("cp").textContent = "Copy", 1500); } catch { } };
+  const usdc = (a) => "$" + (Number(a) / 1e6).toString();
+  let paid = [];
+  try { const m = await fetch("/.well-known/x402").then(r => r.json()); paid = (m.resources || []).map(r => ({ path: new URL(r.resource).pathname.replace(/\/NVDAc$/, "/{symbol}"), price: usdc(r.accepts?.[0]?.amount) })); } catch { }
+  const free = [["POST /mcp", "free · 10 tools incl. check_swap"], ["GET /api/guard", "free · 10/min, then 402"], ["GET /api/fair/{symbol}", "free tier, then 402"]];
+  $("eps").innerHTML = `<tbody>${paid.map(p => `<tr><td><code>GET ${esc(p.path)}</code></td><td>${p.price} USDC</td></tr>`).join("")}${free.map(f => `<tr><td><code>${f[0]}</code></td><td>${f[1]}</td></tr>`).join("")}</tbody>`;
+  try {
+    const c = await fetch("/api/paid-calls").then(r => r.json());
+    if (c.enabled) $("traction").innerHTML = `Paid x402 calls from outside wallets: <b>${c.outside?.calls ?? 0}</b> (${fmt(c.outside?.usdc ?? 0, 3)} USDC). Team test calls (${c.teamTest?.calls ?? 0}) are excluded. Read from Base \u00b7 <a href="/api/paid-calls">JSON</a>`;
+  } catch { }
+}
+coverage(); setInterval(coverage, 60_000); developers(); check();
 </script>
 </body>
 </html>

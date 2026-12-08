@@ -537,7 +537,17 @@ http.createServer(async (req, res) => {
   if (url.pathname === "/api/meta") {
     return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
-  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html", "/afterhours": "afterhours.html", "/treasury": "treasury.html", "/paid-calls": "paid-calls.html", "/paper-lp": "paper-lp.html" };
+  // One main page (swap guard + coverage + developers). Fair Swap (/swap) and proof pages (/proof) stay; every retired page
+  // redirects (301) to the main page or its section, so old links and bookmarks never 404. The JSON APIs are unchanged.
+  const RETIRED: Record<string, string> = { "/history": "#coverage", "/alerts": "#coverage", "/fills": "", "/afterhours": "", "/paper": "", "/paper-lp": "", "/agents": "#developers", "/stats": "#developers", "/treasury": "#developers", "/paid-calls": "#developers" };
+  const rp = url.pathname.replace(/\.html$/, "").replace(/\/$/, "") || "/";
+  if (rp in RETIRED || url.pathname === "/index.html") {
+    const sym = url.searchParams.get("symbol");
+    res.writeHead(301, { Location: "/" + (sym ? "?token=" + encodeURIComponent(sym) : "") + (RETIRED[rp] ?? ""), "Cache-Control": "public, max-age=3600" });
+    return void res.end();
+  }
+  if (url.pathname === "/favicon.ico" || url.pathname === "/favicon.svg") { res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" }); return void res.end(fs.readFileSync(path.join(PUB, "favicon.svg"))); }
+  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html" };
   if (url.pathname === "/skill.md" || url.pathname === "/skills/navigator/SKILL.md") { const f = path.join(ROOT, "skills", "navigator", "SKILL.md"); if (fs.existsSync(f)) return sendX(res, 200, fs.readFileSync(f, "utf8"), {}, "text/markdown; charset=utf-8"); }
   const file = pages[url.pathname] ?? url.pathname.slice(1);
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));
