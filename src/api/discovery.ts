@@ -1,0 +1,80 @@
+/**
+ * Machine-readable discovery documents for agents and x402 directories (x402scan, Agent402, 402 Index, x402dash).
+ * Pure functions of the x402 config and the public origin: no secrets, no strategy parameters.
+ *   GET /openapi.json        OpenAPI 3.1, paid operations carry x-payment-info + a 402 response (x402scan discovery spec)
+ *   GET /.well-known/x402    service manifest: resources[] with accepts[] in the shape the paid 402s return
+ *   GET /llms.txt            short plain-text guide with route prices
+ */
+import { requirements, X402_ROUTE_AMOUNT, USDC, type X402Cfg } from "./x402.js";
+
+const CONTACT = "wgx7pz4p@mail.grokbot.com";
+const EXAMPLE_SYMBOL = "NVDAc";
+const usd = (atomic: string) => (Number(atomic) / 1e6).toFixed(6);
+const usdShort = (atomic: string) => `$${Number(atomic) / 1e6}`;
+
+interface PaidDef { path: string; template: string; operationId: string; summary: string; description: string; amount: string; symbol: boolean; query?: { name: string; description: string; example: string; enum?: string[] }[] }
+
+function paidDefs(c: X402Cfg): PaidDef[] {
+  return [
+    { path: "/api/x402/fair", template: "/api/x402/fair", operationId: "fairAll", summary: "Fair value for all Coinbase tokenized stocks on Base", description: "One row per stock: Aerodrome pool price vs 24/7 Hyperliquid fair value, gap in bps, and a Fair Swap link. Not available to US persons.", amount: c.amount, symbol: false },
+    { path: "/api/x402/fair/{symbol}", template: "/api/x402/fair/" + EXAMPLE_SYMBOL, operationId: "fairOne", summary: "Fair value for one tokenized stock", description: "Pool vs 24/7 fair value for one Coinbase tokenized stock, with NAV, dividend and identity checks and a net quote after costs. Not available to US persons.", amount: c.amount, symbol: true },
+    { path: "/api/x402/check/{symbol}", template: "/api/x402/check/" + EXAMPLE_SYMBOL, operationId: "preTradeCheck", summary: "Pre-trade check: go, caution, no-go or block", description: "Is this Aerodrome swap above or below 24/7 fair value after pool fee, price impact and gas? Returns a verdict plus the all-in net edge in bps. Not available to US persons.", amount: X402_ROUTE_AMOUNT.check, symbol: true, query: [{ name: "side", description: "buy or sell. Defaults to buy.", example: "buy", enum: ["buy", "sell"] }, { name: "amount", description: "Human-unit size in USDC (buy) or tokens (sell). Defaults to 1000.", example: "1000" }] },
+    { path: "/api/x402/snapshot", template: "/api/x402/snapshot", operationId: "marketSnapshot", summary: "Batch snapshot of all covered tokenized stocks", description: "About 30 names in one call: fair vs pool, all-in net edge at $1,000, a go/no-go for a default buy, session and corporate-action flags. Not available to US persons.", amount: X402_ROUTE_AMOUNT.snapshot, symbol: false },
+    { path: "/api/x402/afterhours", template: "/api/x402/afterhours", operationId: "afterHoursBoard", summary: "Weekend and after-hours confidence board", description: "Official NAV feeds hold the last close outside US hours while Aerodrome keeps trading. Returns a confidence and staleness summary, live 24/7 fair vs pool, per stock. Not available to US persons.", amount: X402_ROUTE_AMOUNT.afterhours, symbol: false },
+  ];
+}
+
+const symbolParam = { name: "symbol", in: "path", required: true, description: "Coinbase tokenized stock symbol, for example NVDAc", schema: { type: "string", example: EXAMPLE_SYMBOL }, example: EXAMPLE_SYMBOL };
+const jsonOut = (description: string) => ({ description, content: { "application/json": { schema: { type: "object", additionalProperties: true, description: "NAVigator JSON payload. See https://github.com/DeepFriedDog/NAVigator for field notes." } } } });
+
+export function openapiDoc(c: X402Cfg, origin: string): Record<string, unknown> {
+  const paths: Record<string, unknown> = {};
+  if (c.payTo) {
+    for (const d of paidDefs(c)) {
+      const parameters: unknown[] = [];
+      if (d.symbol) parameters.push(symbolParam);
+      for (const q of d.query ?? []) parameters.push({ name: q.name, in: "query", required: false, description: q.description, schema: { type: "string", ...(q.enum ? { enum: q.enum } : {}), example: q.example }, example: q.example });
+      paths[d.path] = { get: { operationId: d.operationId, summary: d.summary, description: d.description, tags: ["Paid (x402)"], "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: usd(d.amount) }, protocols: [{ x402: {} }] }, ...(parameters.length ? { parameters } : {}), responses: { "200": jsonOut("Fair-value data"), "402": { description: "Payment Required. x402 v2 requirements in the PAYMENT-REQUIRED header and JSON body: exact scheme, USDC on Base." } } } };
+    }
+  }
+  const free = (operationId: string, summary: string, description: string, withSymbol = false) => ({ get: { operationId, summary, description, tags: ["Free"], security: [], ...(withSymbol ? { parameters: [symbolParam] } : {}), responses: { "200": jsonOut("JSON payload") } } });
+  paths["/api/fair"] = free("freeFairAll", "Fair value, free tier", `Same data as the paid fair route, free for ${c.freePerMin} calls per minute per IP, then 402.`);
+  paths["/api/fair/{symbol}"] = free("freeFairOne", "Fair value for one stock, free tier", `Free for ${c.freePerMin} calls per minute per IP, then 402.`, true);
+  paths["/api/check/{symbol}"] = free("freeCheck", "Pre-trade check, free tier", "Free for 2 calls per minute per IP, then 402.", true);
+  paths["/api/afterhours"] = free("freeAfterHours", "After-hours board, free", "Weekend and after-hours board, free.");
+  paths["/mcp"] = { post: { operationId: "mcp", summary: "MCP server (Streamable HTTP, stateless, JSON-RPC)", description: "Nine free tools for fair value, gap, Fair Swap links, checks, session and proof lookups. POST JSON-RPC 2.0.", tags: ["Free"], security: [], requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { jsonrpc: { type: "string", example: "2.0" }, id: { type: "integer", example: 1 }, method: { type: "string", example: "tools/list" }, params: { type: "object" } }, required: ["jsonrpc", "method"] } } } }, responses: { "200": jsonOut("JSON-RPC response") } } };
+  const net = c.network, asset = USDC[net]?.asset;
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "NAVigator fair value for tokenized stocks on Base",
+      version: "0.3.0",
+      description: "Fair Swap for Coinbase tokenized stocks on Base. Compares the Aerodrome pool with 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Pay per call in USDC on Base over x402. Not available to US persons.",
+      "x-guidance": `Start with GET /api/x402/check/${EXAMPLE_SYMBOL}?side=buy&amount=1000 for a go/no-go on one swap, GET /api/x402/snapshot for all names, or GET /api/x402/fair/{symbol} for the raw fair-value record. Paid routes answer HTTP 402 with x402 v2 requirements (exact scheme, USDC on Base, eip155:8453); sign and resend with the PAYMENT-SIGNATURE header. Free tools are on the MCP endpoint ${origin}/mcp. Symbols look like ${EXAMPLE_SYMBOL}. The service returns HTTP 451 to persons in the United States.`,
+      contact: { name: "NAVigator", url: "https://github.com/DeepFriedDog/NAVigator", email: CONTACT },
+      license: { name: "MIT", url: "https://github.com/DeepFriedDog/NAVigator/blob/main/LICENSE" },
+    },
+    servers: [{ url: origin }],
+    ...(c.payTo ? { "x-x402": { version: 2, scheme: "exact", network: net, asset, payTo: c.payTo } } : {}),
+    paths,
+  };
+}
+
+export function x402Manifest(c: X402Cfg, origin: string): Record<string, unknown> {
+  if (!c.payTo) return { x402Version: 2, resources: [] };
+  const resources = paidDefs(c).map((d) => ({ resource: origin + d.template, method: "GET", description: d.description, accepts: [requirements(c, d.amount)] }));
+  return { x402Version: 2, name: "NAVigator", description: "Fair value for Coinbase tokenized stocks on Base, pay per call in USDC over x402. Not available to US persons.", openapi: origin + "/openapi.json", mcp: origin + "/mcp", repository: "https://github.com/DeepFriedDog/NAVigator", resources };
+}
+
+export function llmsTxt(c: X402Cfg, origin: string): string {
+  const L: string[] = [
+    "# NAVigator",
+    "",
+    "> Fair value for Coinbase tokenized stocks on Base: Aerodrome pool vs 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Pay per call in USDC on Base over x402. Not available to US persons (HTTP 451).",
+    "",
+    "## Paid routes (x402 v2, exact, USDC on Base eip155:8453)",
+  ];
+  if (c.payTo) for (const d of paidDefs(c)) L.push(`- [GET ${d.path}](${origin}${d.template}): ${d.summary}, ${usdShort(d.amount)} per call`);
+  L.push("", "## Free", `- [MCP server](${origin}/mcp): Streamable HTTP, POST JSON-RPC, 9 free tools`, `- [OpenAPI](${origin}/openapi.json)`, `- [x402 manifest](${origin}/.well-known/x402)`, `- [Free tier](${origin}/api/fair): ${c.freePerMin} calls per minute per IP, then 402`, "", "## Source", "- https://github.com/DeepFriedDog/NAVigator (MIT)", "- Official MCP Registry: io.github.DeepFriedDog/navigator", "");
+  return L.join("\n");
+}

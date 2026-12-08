@@ -23,6 +23,7 @@ import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
 import { b64, checkFacilitator, gate, paidRoute, paymentInfo, x402Config, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
+import { llmsTxt, openapiDoc, x402Manifest } from "../api/discovery.js";
 import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/alerts.js";
 import { PaperEngine, netEvents, paperParams } from "../paper/engine.js";
 import { PartnerBadges } from "../partners/badges.js";
@@ -102,6 +103,12 @@ function readBody(req: http.IncomingMessage, max = 16_384): Promise<string> {
 }
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, Mcp-Session-Id, MCP-Protocol-Version", "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS" };
 const sendX = (res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", ...CORS, ...headers }); res.end(body); };
+/** MCP handshake + read-only listings carry no market data, so they stay reachable from blocked regions (directory health checks, client discovery). tools/call stays blocked. */
+const MCP_OPEN = new Set(["initialize", "notifications/initialized", "ping", "tools/list", "resources/list", "prompts/list"]);
+async function mcpOpenForBlocked(req: http.IncomingMessage, url: URL): Promise<boolean> {
+  if (url.pathname !== "/mcp" || req.method !== "POST") return false;
+  try { const t = await readBody(req); (req as any).__mcpBody = t; const m = JSON.parse(t); return !!m && !Array.isArray(m) && typeof m.method === "string" && MCP_OPEN.has(m.method); } catch { return false; }
+}
 /** Separate per-IP minute windows per feature. */
 const buckets = new Map<string, number[]>();
 function over(key: string, perMin: number, peek = false) { const now = Date.now(); const a = (buckets.get(key) ?? []).filter((t) => now - t < 60_000); if (!peek) a.push(now); buckets.set(key, a); if (buckets.size > 20_000) buckets.clear(); return a.length > perMin; }
@@ -188,8 +195,20 @@ const send = (res: http.ServerResponse, code: number, body: string, type = "appl
 http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (url.pathname === "/healthz") return send(res, 200, JSON.stringify({ ok: true }));
+  // Discovery documents describe the service and return no market data, so they are served before the geo-block.
+  if (req.method === "GET" || req.method === "HEAD") {
+    const dp = url.pathname;
+    if (dp === "/openapi.json") return sendX(res, 200, JSON.stringify(openapiDoc(X402, origin(req)), null, 2), { "Cache-Control": "public, max-age=300" });
+    if (dp === "/.well-known/x402" || dp === "/.well-known/x402.json") return sendX(res, 200, JSON.stringify(x402Manifest(X402, origin(req)), null, 2), { "Cache-Control": "public, max-age=300" });
+    if (dp === "/llms.txt") return sendX(res, 200, llmsTxt(X402, origin(req)), { "Cache-Control": "public, max-age=300" }, "text/plain; charset=utf-8");
+    if (dp === "/mcp") {
+      // Streamable HTTP: a GET that asks for an SSE stream gets 405 (stateless server, never streams); any other GET/HEAD gets a small info body.
+      if (String(req.headers.accept ?? "").includes("text/event-stream")) return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless, no SSE stream)" }), { Allow: "POST" });
+      return sendX(res, 200, JSON.stringify({ name: "navigator-fair-value", title: "NAVigator fair value", transport: "streamable-http", stateless: true, method: "POST JSON-RPC 2.0 to this URL", tools: "/api/mcp/tools", openapi: origin(req) + "/openapi.json", repository: "https://github.com/DeepFriedDog/NAVigator" }), { Allow: "GET, HEAD, POST, OPTIONS" });
+    }
+  }
   const { cc, via } = country(req, url);
-  if (cc && cfg.geo.blockedCountries.includes(cc)) {
+  if (cc && cfg.geo.blockedCountries.includes(cc) && !(await mcpOpenForBlocked(req, url))) {
     return send(res, 451, `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0A0D13"><title>NAVigator · not available in your region</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0A0D13;color:#E9EDF3;font:400 15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px;box-sizing:border-box}.b{max-width:520px;background:#11161F;border:1px solid #3A4558;border-radius:16px;padding:32px;box-shadow:0 1px 2px rgba(0,0,0,.4)}.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;margin-bottom:20px}h2{font-size:22px;line-height:1.25;margin:0 0 12px;font-weight:600}p{color:#A3ADBF;margin:0 0 10px}code{font:500 13px ui-monospace,"JetBrains Mono",monospace;color:#E9EDF3;background:#0D1118;border:1px solid #2A3445;border-radius:6px;padding:1px 6px}</style></head><body><main class="b" role="main"><div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</div><h2>NAVigator isn't available in your region</h2><p>This service isn't offered to persons in the United States or its territories. Detected region: <code>${cc}</code>.</p><p>No wallet connection, quotes or transactions are offered on this page.</p></main></body></html>`, "text/html; charset=utf-8");
   }
   if (url.pathname === "/api/latest") {
@@ -330,7 +349,7 @@ http.createServer(async (req, res) => {
     if (req.method === "GET") return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless)" }), { Allow: "POST" });
     if (req.method !== "POST") return sendX(res, 405, JSON.stringify({ error: "method not allowed" }), { Allow: "POST" });
     if (over("mcp:" + ip, 60)) return sendX(res, 429, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "rate limited: 60 requests per minute" } }));
-    let body: any; try { body = JSON.parse(await readBody(req)); } catch { return sendX(res, 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })); }
+    let body: any; try { body = JSON.parse((req as any).__mcpBody ?? await readBody(req)); } catch { return sendX(res, 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })); }
     const o = origin(req);
     const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, ext: {
       quote: async (a: any) => { const u = new URL(o + "/api/swap/quote"); u.searchParams.set("symbol", a.symbol); u.searchParams.set("side", a.side === "sell" ? "sell" : "buy"); u.searchParams.set("amount", String(a.amount)); const q = (await swapQuote(u)).body; return { symbol: q.symbol, side: q.side, fair: q.fair, avgPx: q.quote.avgPx, amountOut: q.quote.amountOutHuman, net: q.net, session: q.session, checks: q.checks, swapUrl: `${o}/swap?symbol=${encodeURIComponent(q.symbol)}&side=${q.side}&amount=${encodeURIComponent(String(a.amount))}` }; },

@@ -5,6 +5,8 @@ Built for **Base "Stocks Maxxing"** (Agentic Stock Finance track). Deadline 2026
 NAVigator provides liquidity to **Coinbase tokenized-stock (B20) pools on Aerodrome Slipstream** (Base). It centers its range on a **fresh fair value** taken from **Hyperliquid HIP-3 equity perps** (trade.xyz `xyz` dex). The Coinbase/Chainlink NAV is used only when it isn't stale. Any stock inventory left over is **hedged with HIP-3 shorts**, so the agent earns pool fees without holding the stock's direction.
 
 > **Not available to US persons.** The app returns HTTP 451 to the US and its territories (PR, GU, VI, AS, MP, UM), using an offline IP-to-country lookup on the first `X-Forwarded-For` address. Live demo: https://navigator-stocks.up.railway.app
+>
+> Exceptions that carry no market data: `/openapi.json`, `/.well-known/x402`, `/llms.txt`, a `GET`/`HEAD` info reply on `/mcp`, and the MCP handshake and listings (`initialize`, `ping`, `tools/list`, `resources/list`, `prompts/list`) so directories and clients can discover the service. Every data route, every paid route and `tools/call` still answer 451 from the US.
 
 ## Status: phase 1 (read-only)
 This phase places no orders, holds no keys, moves no funds and sends no transactions. It contains:
@@ -119,6 +121,7 @@ One fair value (Hyperliquid HIP-3 perp x Coinbase share multiplier vs the Aerodr
 | `GET /api/x402/snapshot` | Paid batch of all ~30 names with net edge at $1,000 and a default-buy decision, $0.01 USDC |
 | `GET /api/x402/afterhours` | Paid after-hours board + confidence, $0.005 USDC |
 | `GET /api/x402/fair`, `/api/x402/fair/{symbol}` | Paid fair-value twins, $0.001 USDC |
+| `GET /openapi.json`, `/.well-known/x402`, `/llms.txt` | Discovery for agents and x402 directories (x402scan, Agent402): paid routes with x402 prices and the payTo, free routes marked `security: []`, plain-text guide |
 | `POST /mcp` | MCP server (Streamable HTTP, stateless, read-only, free): `get_gap`, `get_fair_value`, `get_swap_link`, `get_net_quote`, `get_trade_checks`, `get_market_session`, `get_after_hours`, `get_proof`, `list_stocks` |
 | `skills/navigator/` | Bankr skill (`SKILL.md` + `catalog.json`): `install the navigator skill from https://github.com/DeepFriedDog/NAVigator/tree/main/skills/navigator` |
 

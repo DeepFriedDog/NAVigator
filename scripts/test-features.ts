@@ -4,7 +4,7 @@
  * x402.org TESTNET facilitator (Base Sepolia) to check the /verify round trip rejects it.
  *   npx tsx scripts/test-features.ts [--live-facilitator]
  */
-import { b64, bazaarExtensions, CDP_FACILITATOR, facilitatorHeaders, gate, paidFairRoute, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
+import { b64, bazaarExtensions, CDP_FACILITATOR, facilitatorHeaders, gate, paidFairRoute, paidRoute, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
 import { cdpJwt, cdpKey } from "../src/api/cdp-auth.js";
 import { exitPnl, hip3TakerBps, netEdge, walk } from "../src/paper/costs.js";
 import { PaperEngine, netEvents, paperParams } from "../src/paper/engine.js";
@@ -15,6 +15,7 @@ import { generateKeyPairSync, verify as edVerify } from "node:crypto";
 import { fairPayload, findName } from "../src/api/fair.js";
 import { computeFair, CLOSED_HOURS_LABEL } from "../src/engine/fairvalue.js";
 import { handleMcp } from "../src/api/mcp.js";
+import { llmsTxt, openapiDoc, x402Manifest } from "../src/api/discovery.js";
 import { events } from "../src/alerts/alerts.js";
 import { PartnerBadges } from "../src/partners/badges.js";
 import { score, shortAddr } from "../src/stats/fills.js";
@@ -221,5 +222,19 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   const ev = netEvents([{ t: 1, s: "A", raw: -50, net: -5 }, { t: 2, s: "A", raw: -60, net: 3 }, { t: 3, s: "A", raw: -60, net: 4 }, { t: 4, s: "A", raw: 0, net: -1 }, { t: 5, s: "A", raw: -70, net: 2 }], "*", 0, 0);
   ok(ev.length === 2 && ev[0].t === 5 && ev[1].t === 2, "net alerts: fire only when net > 0, once per crossing, re-arm after it falls back");
   ok(netEvents([{ t: 1, s: "A", raw: -300, net: -40 }], "*", 0, 0).length === 0, "a big raw gap with negative net never alerts");
+}
+// discovery documents (x402scan OpenAPI, x402 manifest, llms.txt) stay in step with the 402 requirements
+{
+  const dc = x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" });
+  const o = "https://navigator-stocks.up.railway.app";
+  const doc: any = openapiDoc(dc, o);
+  const paid = Object.entries<any>(doc.paths).filter(([, v]) => v.get?.["x-payment-info"]);
+  ok(doc.openapi.startsWith("3.") && doc.info.title && doc.info["x-guidance"] && doc.info.version && paid.length === 5, "openapi: required top-level fields and 5 paid operations");
+  ok(paid.every(([, v]) => v.get.responses["402"] && v.get["x-payment-info"].protocols?.[0]?.x402 && v.get["x-payment-info"].price.mode === "fixed" && v.get.responses["200"]), "openapi: every paid operation has x-payment-info (x402, fixed price), a 200 schema and a 402 response");
+  const man: any = x402Manifest(dc, o);
+  ok(man.resources.length === 5 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
+  ok(paid.every(([p, v]) => { const m = man.resources.find((r: any) => r.resource.replace(o, "").replace(/\/NVDAc$/, "/{symbol}") === p); return m && Number(v.get["x-payment-info"].price.amount) * 1e6 === Number(m.accepts[0].amount); }), "openapi prices equal manifest prices");
+  ok(JSON.stringify(doc).indexOf("PRIVATE") < 0 && /\$0\.005 per call/.test(llmsTxt(dc, o)), "llms.txt lists prices");
+  ok(x402Manifest(x402Config({}), o).resources.length === 0 && Object.keys(openapiDoc(x402Config({}), o).paths as any).every((p) => !p.startsWith("/api/x402")), "payments off: no paid routes advertised");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);
