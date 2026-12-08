@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0A0D13" />
+<title>NAVigator · Paid calls</title>
+<meta name="description" content="Every x402 payment to NAVigator, read from Base. Outside payers and team tests shown separately, with Basescan links." />
+<link rel="icon" href="data:image/svg+xml,<svg width='26' height='26' viewBox='0 0 26 26' aria-hidden='true'><rect x='1' y='1' width='24' height='24' rx='7' fill='%2318202C' stroke='%233A4558'/><path d='M5 15.5h16' stroke='%23E9EDF3' stroke-width='1.6' stroke-linecap='round'/><path d='M13 5.5l3.2 8.2h-6.4z' fill='%234C8DFF'/><circle cx='13' cy='15.5' r='1.9' fill='%23E9EDF3'/></svg>" />
+<link rel="stylesheet" href="/tokens.css" />
+<link rel="stylesheet" href="/app.css" />
+<style>.code{position:relative}.code pre{margin:0;padding:12px 14px;border-radius:10px;background:var(--c-bg,#0A0D13);border:1px solid var(--c-line,#273041);overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}.code button{position:absolute;top:8px;right:8px}.pill.team{opacity:.8}</style>
+</head>
+<body>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="/">Dashboard</a><a href="/swap">Fair Swap</a><a href="/history">Pool vs fair</a><a href="/fills">Best fills</a><a href="/afterhours">After hours</a><a href="/alerts">Alerts</a><a href="/paper">Paper trading</a><a href="/agents">Agents</a><a href="/stats">Onchain stats</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<div class="pagehead"><h1>Paid calls</h1><p>Every x402 payment to NAVigator, read directly from Base. Payments from our own wallets while testing are marked team test and left out of the totals.</p></div>
+<div class="grid3" id="grid"><div class="full kpis"><section class="card"><div class="skel" style="height:44px"></div></section><section class="card"><div class="skel" style="height:44px"></div></section><section class="card"><div class="skel" style="height:44px"></div></section></div></div>
+
+<footer class="foot"><span>NAVigator takes no fee and never holds funds. Not investment advice. Not available to US persons.</span><span><a href="https://github.com/DeepFriedDog/NAVigator">Source (MIT)</a> · <a href="/stats">Onchain stats</a> · <a href="/treasury">Treasury</a> · <a href="/paid-calls">Paid calls</a> · <a href="/agents">Agents API</a> · <a href="/llms.txt">llms.txt</a> · <a href="/openapi.json">OpenAPI</a></span></footer>
+<nav class="tabbar" aria-label="Main"><a href="/"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>Dashboard</a><a href="/swap"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Fair Swap</a><a href="/history"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14" opacity=".5"/><path d="M3 13l4-5 3 3 3-5 4 4"/></svg>History</a><a href="/stats"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5M3 16.5h14"/></svg>Stats</a></nav>
+<script src="/ui.js"></script>
+<script>
+async function chip() { try { const l = await fetch("/api/latest").then(r => r.json()); const s = l.snapshot; if (s) setStatus(`${String(l.source).startsWith("live") ? "Live" : "Demo data"} · ${sessionShort(s)}`, `Base block ${s.block.toLocaleString()} · ${s.sessionLabel || ""}`, s.tsMs); } catch { } }
+const usdc = (x) => "$" + fmt(x, x > 0 && x < 1 ? 3 : 2);
+function codeBlock(id, text) { return `<div class="code"><button class="btn sm" type="button" data-copy="${id}">Copy</button><pre id="${id}">${esc(text)}</pre></div>`; }
+document.addEventListener("click", async (e) => { const b = e.target.closest("[data-copy]"); if (!b) return; try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch { } });
+async function load() {
+  chip();
+  let s; try { s = await fetch("/api/paid-calls").then(r => r.json()); } catch (e) { $("grid").innerHTML = `<div class="banner bad full">⚠ Couldn't load paid calls: ${esc(e)}</div>`; return; }
+  if (!s.enabled) { $("grid").innerHTML = `<section class="card full"><div class="empty"><b>Payments not configured.</b><span class="sub">${esc(s.reason)}</span></div></section>`; return; }
+  const when = (t) => t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
+  const rows = (s.recent || []).map(r => `<tr><td data-label="Time">${when(r.time)}</td><td data-label="Route" class="mono">${esc(r.route)}</td><td class="r n" data-label="USDC">${usdc(r.usdc)}</td><td class="mono" data-label="Payer">${esc(r.from)} ${r.teamTest ? '<span class="pill team">team test</span>' : '<span class="pill ok">outside</span>'}</td><td class="mono" data-label="Tx"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.tx.slice(0, 10))}…↗</a></td></tr>`).join("");
+  const payers = (s.payers || []).filter(p => !p.teamTest).map(p => `<span class="pill mono">${esc(p.address)} · ${fmt(p.calls, 0)}</span>`).join(" ");
+  $("grid").innerHTML = `
+   <div class="full kpis"><section class="card"><div class="cap">Paid calls (outside)</div><div class="kpi">${fmt(s.outside.calls, 0)}</div><div class="sub">${fmt(s.teamTest.calls, 0)} team test calls not counted</div></section>
+   <section class="card"><div class="cap">Distinct payers (outside)</div><div class="kpi">${fmt(s.outside.payers, 0)}</div><div class="sub">${payers || "none yet"}</div></section>
+   <section class="card"><div class="cap">USDC paid (outside)</div><div class="kpi">${usdc(s.outside.usdc)}</div><div class="sub">team tests ${usdc(s.teamTest.usdc)} · other inflows ${usdc(s.otherInflows.usdc)} (not counted)</div></section></div>
+   <section class="card full"><h2>Recent paid calls <a class="pill mono" href="https://basescan.org/address/${esc(s.payTo)}#tokentxns" target="_blank" rel="noopener">${esc(s.payTo.slice(0, 6))}…${esc(s.payTo.slice(-4))} ↗</a></h2>${rows ? `<table class="stack"><thead><tr><th>Time (local)</th><th>Route (by price)</th><th class="r">USDC</th><th>Payer</th><th>Tx</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty"><span class="sub">No paid calls read yet.</span></div>'}</section>
+   <section class="card full"><h2>Make the first call</h2>
+    <p class="sub" style="margin:0 0 8px">${esc(s.firstCall.curlNote)}</p>${codeBlock("c-curl", s.firstCall.curl)}
+    <p class="sub" style="margin:14px 0 8px">Pay and read it with <a href="https://www.npmjs.com/package/@x402/fetch" target="_blank" rel="noopener">@x402/fetch</a>:</p>${codeBlock("c-fetch", s.firstCall.fetch)}
+    <p class="sub" style="margin:14px 0 0">Prefer tools? The free MCP server is at <a class="mono" href="${esc(s.mcp)}">${esc(s.mcp)}</a> (POST JSON-RPC). Routes and prices: <a href="/llms.txt">llms.txt</a> · <a href="/openapi.json">OpenAPI</a> · <a href="/.well-known/x402">x402 manifest</a>.</p></section>
+   <section class="card full"><details class="more" style="border:0;margin:0"><summary>How this is counted <span class="val">JSON: /api/paid-calls</span></summary><div class="body sub"><p style="margin:0">${esc(s.method)} Scanned through Base block ${fmt(s.scannedThroughBlock, 0)}${s.syncedAt ? ", last read " + new Date(s.syncedAt).toLocaleTimeString() : ""}.${s.error ? " Last read error: " + esc(s.error) : ""}</p></div></details></section>`;
+}
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>

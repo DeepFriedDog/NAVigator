@@ -88,6 +88,6 @@ export function llmsTxt(c: X402Cfg, origin: string): string {
     "## Paid routes (x402 v2, exact, USDC on Base eip155:8453)",
   ];
   if (c.payTo) for (const d of paidDefs(c)) L.push(`- [GET ${d.pathTemplate ?? d.path}](${origin}${d.template}): ${d.summary}, ${usdShort(d.amount)} per call`);
-  L.push("", "## Free", `- [MCP server](${origin}/mcp): Streamable HTTP, POST JSON-RPC, 9 free tools`, `- [OpenAPI](${origin}/openapi.json)`, `- [x402 manifest](${origin}/.well-known/x402)`, `- [Free tier](${origin}/api/fair): ${c.freePerMin} calls per minute per IP, then 402`, "", "## Source", "- https://github.com/DeepFriedDog/NAVigator (MIT)", "- Official MCP Registry: io.github.DeepFriedDog/navigator", "");
+  L.push("", "## Free", `- [MCP server](${origin}/mcp): Streamable HTTP, POST JSON-RPC, 9 free tools`, `- [OpenAPI](${origin}/openapi.json)`, `- [Paid calls](${origin}/paid-calls): every x402 payment read from Base, team tests marked`, `- [x402 manifest](${origin}/.well-known/x402)`, `- [Free tier](${origin}/api/fair): ${c.freePerMin} calls per minute per IP, then 402`, "", "## Source", "- https://github.com/DeepFriedDog/NAVigator (MIT)", "- Official MCP Registry: io.github.DeepFriedDog/navigator", "");
   return L.join("\n");
 }

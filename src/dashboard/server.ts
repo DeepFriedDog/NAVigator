@@ -21,7 +21,7 @@ import { HistoryStore } from "./history.js";
 import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
-import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, type FacilitatorStatus } from "../api/x402.js";
+import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
 import { llmsTxt, openapiDoc, x402Manifest } from "../api/discovery.js";
 import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/alerts.js";
@@ -34,6 +34,7 @@ import { tradeChecks } from "../partners/checks.js";
 import { cardPng, cardSvg, proofOf } from "../proof/card.js";
 import { PaperLp } from "../paper/lp-ledger.js";
 import { Treasury, nextBuyPlan } from "../treasury/treasury.js";
+import { paidCalls } from "../treasury/paid-calls.js";
 import { hip3TakerBps } from "../paper/costs.js";
 
 const cfg = loadConfig();
@@ -450,6 +451,14 @@ http.createServer(async (req, res) => {
     const html = fs.readFileSync(path.join(PUB, "proof.html"), "utf8").replaceAll("{{OG_TITLE}}", esc(og.title)).replaceAll("{{OG_DESC}}", esc(og.desc)).replaceAll("{{OG_IMAGE}}", esc(og.img)).replaceAll("{{OG_URL}}", esc(`${o}/proof${f && tx ? "?tx=" + f.tx : ""}`));
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); return void res.end(html);
   }
+  if (url.pathname === "/api/paid-calls") {
+    if (!treasury) return sendX(res, 200, JSON.stringify({ enabled: false, reason: "x402 payTo not configured" }));
+    // onchain inflow scan at most once a minute (incremental, cached in PERSIST_DIR/treasury); answers within ~4 s either way
+    if (process.env.TREASURY_SCAN !== "0" && Date.now() - treasury.lastInflowSync > 60_000) await Promise.race([treasury.syncInflows(), new Promise((r) => setTimeout(r, 4000))]);
+    const o = origin(req);
+    const prices = [{ route: "/api/x402/fair", atomic: String(paidRoute(o + "/api/x402/fair", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/fair/{symbol}", atomic: String(paidRoute(o + "/api/x402/fair/NVDAc", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/check/{symbol}", atomic: X402_ROUTE_AMOUNT.check }, { route: "/api/x402/snapshot", atomic: X402_ROUTE_AMOUNT.snapshot }, { route: "/api/x402/afterhours", atomic: X402_ROUTE_AMOUNT.afterhours }];
+    return sendX(res, 200, JSON.stringify({ enabled: true, ...paidCalls(treasury.st.inflows, { payTo: treasury.payTo, origin: o, prices, scannedThroughBlock: treasury.st.cursor, error: treasury.lastErr, syncedAt: treasury.lastInflowSync || null }) }), { "Cache-Control": "public, max-age=30" });
+  }
   if (url.pathname === "/api/treasury") {
     if (!treasury) return sendX(res, 200, JSON.stringify({ enabled: false, reason: "x402 payTo not configured" }));
     const s = treasury.summary(current().snap, tokenDec);
@@ -468,7 +477,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === "/api/meta") {
     return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
-  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html", "/afterhours": "afterhours.html", "/treasury": "treasury.html", "/paper-lp": "paper-lp.html" };
+  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/stats": "stats.html", "/history": "history.html", "/fills": "fills.html", "/alerts": "alerts.html", "/agents": "agents.html", "/paper": "paper.html", "/afterhours": "afterhours.html", "/treasury": "treasury.html", "/paid-calls": "paid-calls.html", "/paper-lp": "paper-lp.html" };
   if (url.pathname === "/skill.md" || url.pathname === "/skills/navigator/SKILL.md") { const f = path.join(ROOT, "skills", "navigator", "SKILL.md"); if (fs.existsSync(f)) return sendX(res, 200, fs.readFileSync(f, "utf8"), {}, "text/markdown; charset=utf-8"); }
   const file = pages[url.pathname] ?? url.pathname.slice(1);
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));
