@@ -205,6 +205,18 @@ const CHECK_QUERY = {
 const AFTERHOURS_QUERY = {
   properties: { days: { type: "string", description: "Lookback in days for closed-hours pool samples, 1-14. Defaults to 7." } },
 };
+/** Declared for routes that take no query parameters, so discovery sees an (empty) input schema: x402scan only counts body or queryParams. */
+const NO_QUERY = {
+  properties: {},
+  additionalProperties: false,
+  description: "This route takes no query parameters.",
+};
+/** Example symbol advertised when a discovery probe hits the literal path template (e.g. /api/x402/fair/{symbol}). */
+const TEMPLATE_SYMBOL = /^(\{[^{}]+\}|:[A-Za-z_]\w*|\[[^\[\]]+\])$/;
+function discoverySymbol(symbol: string | undefined): string {
+  if (!symbol || TEMPLATE_SYMBOL.test(symbol)) return "NVDAc";
+  return symbol;
+}
 
 function routeDescription(route: PaidRoute | null): string {
   if (!route) return BAZAAR_DESC_SYMBOL;
@@ -236,23 +248,23 @@ export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
   const route = paidRoute(resourceUrl);
   if (!route) return {};
   if (route.kind === "fair-list") {
-    return { bazaar: { info: { input: { type: "http", method: "GET" }, output: { type: "json", example: BAZAAR_EXAMPLE_LIST } }, schema: httpGetSchema() } };
+    return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: {} }, output: { type: "json", example: BAZAAR_EXAMPLE_LIST } }, schema: httpGetSchema({ queryParamsSchema: NO_QUERY }) } };
   }
   if (route.kind === "fair-symbol") {
-    const symbol = route.symbol ?? "NVDAc";
+    const symbol = discoverySymbol(route.symbol);
     return {
       bazaar: {
         info: {
-          input: { type: "http", method: "GET", pathParams: { symbol } },
+          input: { type: "http", method: "GET", pathParams: { symbol }, queryParams: {} },
           output: { type: "json", example: { ...BAZAAR_EXAMPLE_SYMBOL, symbol, swapUrl: `https://navigator-stocks.up.railway.app/swap?symbol=${encodeURIComponent(symbol)}&side=buy` } },
         },
-        schema: httpGetSchema({ pathParamsSchema: SYMBOL_PARAM }),
+        schema: httpGetSchema({ pathParamsSchema: SYMBOL_PARAM, queryParamsSchema: NO_QUERY }),
         routeTemplate: "/api/x402/fair/:symbol",
       },
     };
   }
   if (route.kind === "check") {
-    const symbol = route.symbol ?? "NVDAc";
+    const symbol = discoverySymbol(route.symbol);
     return {
       bazaar: {
         info: {
@@ -265,7 +277,7 @@ export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
     };
   }
   if (route.kind === "snapshot") {
-    return { bazaar: { info: { input: { type: "http", method: "GET" }, output: { type: "json", example: BAZAAR_EXAMPLE_SNAPSHOT } }, schema: httpGetSchema() } };
+    return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: {} }, output: { type: "json", example: BAZAAR_EXAMPLE_SNAPSHOT } }, schema: httpGetSchema({ queryParamsSchema: NO_QUERY }) } };
   }
   return {
     bazaar: {

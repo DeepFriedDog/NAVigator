@@ -1,7 +1,10 @@
 /**
  * Machine-readable discovery documents for agents and x402 directories (x402scan, Agent402, 402 Index, x402dash).
  * Pure functions of the x402 config and the public origin: no secrets, no strategy parameters.
- *   GET /openapi.json        OpenAPI 3.1, paid operations carry x-payment-info + a 402 response (x402scan discovery spec)
+ *   GET /openapi.json        OpenAPI 3.1, paid operations carry x-payment-info + a 402 response (x402scan discovery spec).
+ *                            Every paid operation declares an input schema (parameters, or an empty-object requestBody when the
+ *                            route takes no inputs), and symbol routes are listed under a concrete example URL (NVDAc) because
+ *                            x402scan probes and registers OpenAPI path keys literally (a "{symbol}" key became /fair/%7Bsymbol%7D).
  *   GET /.well-known/x402    service manifest: resources[] with accepts[] in the shape the paid 402s return
  *   GET /llms.txt            short plain-text guide with route prices
  */
@@ -12,19 +15,22 @@ const EXAMPLE_SYMBOL = "NVDAc";
 const usd = (atomic: string) => (Number(atomic) / 1e6).toFixed(6);
 const usdShort = (atomic: string) => `$${Number(atomic) / 1e6}`;
 
-interface PaidDef { path: string; template: string; operationId: string; summary: string; description: string; amount: string; symbol: boolean; query?: { name: string; description: string; example: string; enum?: string[] }[] }
+interface PaidDef { path: string; template: string; pathTemplate?: string; operationId: string; summary: string; description: string; amount: string; symbol: boolean; query?: { name: string; description: string; example: string; enum?: string[] }[] }
 
 function paidDefs(c: X402Cfg): PaidDef[] {
   return [
     { path: "/api/x402/fair", template: "/api/x402/fair", operationId: "fairAll", summary: "Fair value for all Coinbase tokenized stocks on Base", description: "One row per stock: Aerodrome pool price vs 24/7 Hyperliquid fair value, gap in bps, and a Fair Swap link. Not available to US persons.", amount: c.amount, symbol: false },
-    { path: "/api/x402/fair/{symbol}", template: "/api/x402/fair/" + EXAMPLE_SYMBOL, operationId: "fairOne", summary: "Fair value for one tokenized stock", description: "Pool vs 24/7 fair value for one Coinbase tokenized stock, with NAV, dividend and identity checks and a net quote after costs. Not available to US persons.", amount: c.amount, symbol: true },
-    { path: "/api/x402/check/{symbol}", template: "/api/x402/check/" + EXAMPLE_SYMBOL, operationId: "preTradeCheck", summary: "Pre-trade check: go, caution, no-go or block", description: "Is this Aerodrome swap above or below 24/7 fair value after pool fee, price impact and gas? Returns a verdict plus the all-in net edge in bps. Not available to US persons.", amount: X402_ROUTE_AMOUNT.check, symbol: true, query: [{ name: "side", description: "buy or sell. Defaults to buy.", example: "buy", enum: ["buy", "sell"] }, { name: "amount", description: "Human-unit size in USDC (buy) or tokens (sell). Defaults to 1000.", example: "1000" }] },
+    { path: "/api/x402/fair/" + EXAMPLE_SYMBOL, pathTemplate: "/api/x402/fair/{symbol}", template: "/api/x402/fair/" + EXAMPLE_SYMBOL, operationId: "fairOne", summary: "Fair value for one tokenized stock", description: "Pool vs 24/7 fair value for one Coinbase tokenized stock, with NAV, dividend and identity checks and a net quote after costs. Not available to US persons.", amount: c.amount, symbol: true },
+    { path: "/api/x402/check/" + EXAMPLE_SYMBOL, pathTemplate: "/api/x402/check/{symbol}", template: "/api/x402/check/" + EXAMPLE_SYMBOL, operationId: "preTradeCheck", summary: "Pre-trade check: go, caution, no-go or block", description: "Is this Aerodrome swap above or below 24/7 fair value after pool fee, price impact and gas? Returns a verdict plus the all-in net edge in bps. Not available to US persons.", amount: X402_ROUTE_AMOUNT.check, symbol: true, query: [{ name: "side", description: "buy or sell. Defaults to buy.", example: "buy", enum: ["buy", "sell"] }, { name: "amount", description: "Human-unit size in USDC (buy) or tokens (sell). Defaults to 1000.", example: "1000" }] },
     { path: "/api/x402/snapshot", template: "/api/x402/snapshot", operationId: "marketSnapshot", summary: "Batch snapshot of all covered tokenized stocks", description: "About 30 names in one call: fair vs pool, all-in net edge at $1,000, a go/no-go for a default buy, session and corporate-action flags. Not available to US persons.", amount: X402_ROUTE_AMOUNT.snapshot, symbol: false },
     { path: "/api/x402/afterhours", template: "/api/x402/afterhours", operationId: "afterHoursBoard", summary: "Weekend and after-hours confidence board", description: "Official NAV feeds hold the last close outside US hours while Aerodrome keeps trading. Returns a confidence and staleness summary, live 24/7 fair vs pool, per stock. Not available to US persons.", amount: X402_ROUTE_AMOUNT.afterhours, symbol: false },
   ];
 }
 
 const symbolParam = { name: "symbol", in: "path", required: true, description: "Coinbase tokenized stock symbol, for example NVDAc", schema: { type: "string", example: EXAMPLE_SYMBOL }, example: EXAMPLE_SYMBOL };
+/** Empty-object input schema for paid GET routes that take no inputs (x402scan: "Paid endpoint is missing an input schema"). */
+const noInputBody = { required: false, description: "No request body. This GET route takes no inputs.", content: { "application/json": { schema: { type: "object", properties: {}, additionalProperties: false } } } };
+const afterHoursQuery = { name: "days", in: "query", required: false, description: "Lookback in days for closed-hours pool samples, 1-14. Defaults to 7.", schema: { type: "string", example: "7" }, example: "7" };
 const jsonOut = (description: string) => ({ description, content: { "application/json": { schema: { type: "object", additionalProperties: true, description: "NAVigator JSON payload. See https://github.com/DeepFriedDog/NAVigator for field notes." } } } });
 
 export function openapiDoc(c: X402Cfg, origin: string): Record<string, unknown> {
@@ -32,9 +38,13 @@ export function openapiDoc(c: X402Cfg, origin: string): Record<string, unknown> 
   if (c.payTo) {
     for (const d of paidDefs(c)) {
       const parameters: unknown[] = [];
-      if (d.symbol) parameters.push(symbolParam);
+      // Concrete example path (e.g. /api/x402/fair/NVDAc) so discovery probes hit a real symbol; x-path-template keeps the
+      // canonical template (/api/x402/fair/{symbol}) for clients that substitute their own symbol.
+      if (d.operationId === "afterHoursBoard") parameters.push(afterHoursQuery);
       for (const q of d.query ?? []) parameters.push({ name: q.name, in: "query", required: false, description: q.description, schema: { type: "string", ...(q.enum ? { enum: q.enum } : {}), example: q.example }, example: q.example });
-      paths[d.path] = { get: { operationId: d.operationId, summary: d.summary, description: d.description, tags: ["Paid (x402)"], "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: usd(d.amount) }, protocols: [{ x402: {} }] }, ...(parameters.length ? { parameters } : {}), responses: { "200": jsonOut("Fair-value data"), "402": { description: "Payment Required. x402 v2 requirements in the PAYMENT-REQUIRED header and JSON body: exact scheme, USDC on Base." } } } };
+      const noInput = parameters.length === 0 ? { requestBody: noInputBody } : {};
+      const tmpl = d.pathTemplate ? { "x-path-template": d.pathTemplate } : {};
+      paths[d.path] = { get: { operationId: d.operationId, summary: d.summary, description: d.description, tags: ["Paid (x402)"], "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: usd(d.amount) }, protocols: [{ x402: {} }] }, ...tmpl, ...(parameters.length ? { parameters } : {}), ...noInput, responses: { "200": jsonOut("Fair-value data"), "402": { description: "Payment Required. x402 v2 requirements in the PAYMENT-REQUIRED header and JSON body: exact scheme, USDC on Base." } } } };
     }
   }
   const free = (operationId: string, summary: string, description: string, withSymbol = false) => ({ get: { operationId, summary, description, tags: ["Free"], security: [], ...(withSymbol ? { parameters: [symbolParam] } : {}), responses: { "200": jsonOut("JSON payload") } } });
@@ -74,7 +84,7 @@ export function llmsTxt(c: X402Cfg, origin: string): string {
     "",
     "## Paid routes (x402 v2, exact, USDC on Base eip155:8453)",
   ];
-  if (c.payTo) for (const d of paidDefs(c)) L.push(`- [GET ${d.path}](${origin}${d.template}): ${d.summary}, ${usdShort(d.amount)} per call`);
+  if (c.payTo) for (const d of paidDefs(c)) L.push(`- [GET ${d.pathTemplate ?? d.path}](${origin}${d.template}): ${d.summary}, ${usdShort(d.amount)} per call`);
   L.push("", "## Free", `- [MCP server](${origin}/mcp): Streamable HTTP, POST JSON-RPC, 9 free tools`, `- [OpenAPI](${origin}/openapi.json)`, `- [x402 manifest](${origin}/.well-known/x402)`, `- [Free tier](${origin}/api/fair): ${c.freePerMin} calls per minute per IP, then 402`, "", "## Source", "- https://github.com/DeepFriedDog/NAVigator (MIT)", "- Official MCP Registry: io.github.DeepFriedDog/navigator", "");
   return L.join("\n");
 }

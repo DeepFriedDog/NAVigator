@@ -233,8 +233,17 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   ok(paid.every(([, v]) => v.get.responses["402"] && v.get["x-payment-info"].protocols?.[0]?.x402 && v.get["x-payment-info"].price.mode === "fixed" && v.get.responses["200"]), "openapi: every paid operation has x-payment-info (x402, fixed price), a 200 schema and a 402 response");
   const man: any = x402Manifest(dc, o);
   ok(man.resources.length === 5 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
-  ok(paid.every(([p, v]) => { const m = man.resources.find((r: any) => r.resource.replace(o, "").replace(/\/NVDAc$/, "/{symbol}") === p); return m && Number(v.get["x-payment-info"].price.amount) * 1e6 === Number(m.accepts[0].amount); }), "openapi prices equal manifest prices");
+  ok(paid.every(([p, v]) => { const m = man.resources.find((r: any) => r.resource.replace(o, "") === p); return m && Number(v.get["x-payment-info"].price.amount) * 1e6 === Number(m.accepts[0].amount); }), "openapi prices equal manifest prices");
   ok(JSON.stringify(doc).indexOf("PRIVATE") < 0 && /\$0\.005 per call/.test(llmsTxt(dc, o)), "llms.txt lists prices");
+ok(paid.every(([p]) => !p.includes("{")), "openapi: paid paths are concrete URLs (no {symbol} template for x402scan to register literally)");
+ok(paid.every(([, v]) => (v.get.parameters?.length ?? 0) > 0 || v.get.requestBody?.content?.["application/json"]?.schema?.type === "object"), "openapi: every paid operation declares an input schema (parameters or empty-object requestBody)");
+ok(doc.paths["/api/x402/fair/NVDAc"]?.get?.["x-path-template"] === "/api/x402/fair/{symbol}" && doc.paths["/api/x402/check/NVDAc"]?.get?.["x-path-template"] === "/api/x402/check/{symbol}", "openapi: symbol routes keep the canonical template in x-path-template");
+{
+  const bz = (r: string) => (bazaarExtensions(o + r) as any).bazaar;
+  const routes = ["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/fair/%7Bsymbol%7D", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours"];
+  ok(routes.every((r) => { const i = bz(r).schema.properties.input.properties; return i.queryParams?.type === "object" || i.body; }), "bazaar: every paid 402 schema declares queryParams (or body) input, including routes with no inputs");
+  ok(bz("/api/x402/fair/%7Bsymbol%7D").info.input.pathParams.symbol === "NVDAc" && bz("/api/x402/check/%7Bsymbol%7D").info.input.pathParams.symbol === "NVDAc", "bazaar: literal {symbol} probe advertises the NVDAc example");
+}
   ok(x402Manifest(x402Config({}), o).resources.length === 0 && Object.keys(openapiDoc(x402Config({}), o).paths as any).every((p) => !p.startsWith("/api/x402")), "payments off: no paid routes advertised");
 }
 // blocked regions: unpaid request to a paid route -> 402 challenge; a request carrying a payment header -> 451
