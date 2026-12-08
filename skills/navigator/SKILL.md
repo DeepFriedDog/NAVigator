@@ -36,7 +36,9 @@ Answer the user with the number, the direction word and the time, e.g. "NVDAc po
 
 **Net edge after every cost.** `gapBps` is the pool MID price, before the pool fee and price impact. `netEdge.netBps`
 is what a real $1,000 buy nets after the pool fee, price impact, the exit swap, a Hyperliquid hedge (taker fee + spread,
-open and close) and gas. On thin pools a large `gapBps` usually has a negative `netEdge.netBps`: say so. Only call a stock
+open and close) and gas. On thin pools a large `gapBps` usually has a negative `netEdge.netBps`: say so.
+
+**Size-aware executable gap.** `executable.sizes[]` has, for $100 and $1,000, `buy.vsFairBps` (+ = you pay more than fair) and `sell.vsFairBps` (+ = you receive more than fair), fee and price impact included. `thinPool: true` (with `thinReason`) means one side of the pool is thin and the pool-mid `gapBps` is not a tradable premium: say "thin pool" and quote the executable numbers instead. Only call a stock
 "cheap after costs" when `netEdge.netBps > 0`.
 
 Paper trading, no real money: `curl -s https://navigator-stocks.up.railway.app/api/paper` returns NAVigator's public

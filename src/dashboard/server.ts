@@ -21,6 +21,7 @@ import { HistoryStore } from "./history.js";
 import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
+import { executableGap } from "../api/executable.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
 import { llmsTxt, openapiDoc, x402Manifest } from "../api/discovery.js";
@@ -225,7 +226,7 @@ http.createServer(async (req, res) => {
   }
   if (url.pathname === "/api/latest") {
     const { snap, source } = current();
-    const slim = snap ? { ...snap, names: snap.names.map((n: any) => ({ ...n, swaps: undefined, swapCount: n.swaps?.length ?? 0 })) } : null;
+    const slim = snap ? { ...snap, names: snap.names.map((n: any) => ({ ...n, swaps: undefined, swapCount: n.swaps?.length ?? 0, ...(n.fairOnly ? {} : { executable: executableGap(n), thinPool: !!executableGap(n)?.thinPool }) })) } : null;
     const hs = url.searchParams.get("symbol"); const history = Object.fromEntries(cfg.names.filter((n) => n.lp !== false || n.symbol === hs).map((n) => [n.symbol, store.query(n.symbol, 4).rows]));
     return send(res, 200, JSON.stringify({ source, liveErr, geo: cc ?? "unknown", geoVia: via, strategy: strategySource().kind === "example" ? "example" : "private", snapshot: slim, history }));
   }

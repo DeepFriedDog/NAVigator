@@ -27,11 +27,22 @@ function spark(sym, h) {
   const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${h.filter(p => p[k]).map(p => X(p.t).toFixed(1) + "," + Y(p[k]).toFixed(1)).join(" ")}"/>`;
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${sym} pool vs fair, last 4 hours">${line("fair", "#E9EDF3")}${line("dex", "#4C8DFF")}</svg><div class="cap" style="display:flex;justify-content:space-between;gap:8px"><span><span style="color:#4C8DFF">━</span> pool <span style="color:#E9EDF3;margin-left:8px">━</span> fair</span><span>last 4 h · $ axis not from 0</span></div>`;
 }
+const sb = (v) => v == null ? "\u2013" : `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${fmt(Math.abs(v), 1)}`;
+function execRows(n) {
+  const x = n.executable; if (!x || !x.sizes) return "";
+  const rows = x.sizes.map(s => `<tr><td>$${s.usd.toLocaleString()}</td><td class="r n">${sb(s.buy?.vsFairBps)}</td><td class="r n">${sb(s.sell?.vsFairBps)}</td></tr>`).join("");
+  return `<div class="cap" style="margin-top:12px">Executable vs fair <span class="sub">(buy: + = pay more than fair \u00b7 sell: + = receive more than fair; fee + price impact included)</span></div>
+  <table class="kv"><thead><tr><th>Size</th><th class="r">Buy</th><th class="r">Sell</th></tr></thead><tbody>${rows}</tbody></table>
+  ${x.thinPool ? `<div class="warn sub" style="margin-top:6px">\u26a0 Thin pool: ${esc(x.thinReason || "one side of the pool is thin")}. Pool mid vs fair ${sb(n.fair?.dexVsFairBps)} bps is not a tradable premium.</div>` : ""}`;
+}
 function card(n, hist, sim, pl) {
   const e = (side, usd) => n.exec.find(x => x.side === side && x.usd === usd);
   const q = n.quote, f = n.fair, hl = n.hl || {}, b = f.dexVsFairBps;
   return `<section class="card"><h2>${n.symbol} <a class="pill" href="/swap?symbol=${n.symbol}">Swap →</a></h2>
-  <div class="cap">Pool vs fair now</div><div class="bigedge"><span class="v">${fmt(Math.abs(b ?? 0), 1)}<small style="font-size:14px;color:var(--c-text-2)"> bps</small></span><span class="dir ${dirCls(b)}">${dirWord(b)}</span></div>
+  ${n.executable?.thinPool
+    ? `<div class="cap">Pool vs fair now</div><div class="bigedge"><span class="v" style="font-size:26px">Thin pool</span><span class="dir at">mid ${sb(b)} bps \u00b7 not executable</span></div>`
+    : `<div class="cap">Pool vs fair now</div><div class="bigedge"><span class="v">${fmt(Math.abs(b ?? 0), 1)}<small style="font-size:14px;color:var(--c-text-2)"> bps</small></span><span class="dir ${dirCls(b)}">${dirWord(b)}</span></div>`}
+  ${execRows(n)}
   ${n.paused ? '<div class="warn sub">⚠ Paused by the issuer</div>' : ""}
   <div class="prices" style="margin-top:12px"><span>Pool<b>$${fmt(n.dexMid)}</b></span><span>Fair<b>$${fmt(f.price)}</b></span><span>NAV<b>$${fmt(n.nav.price)} <span class="${n.nav.fresh ? "ok" : "warn"}" style="font:var(--t-cap)">${n.nav.fresh ? "fresh" : "stale"}</span></b></span></div>
   ${spark(n.symbol, hist)}

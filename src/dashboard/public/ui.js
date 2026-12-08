@@ -5,6 +5,8 @@ const usd = (x, d = 2) => x == null || Number.isNaN(x) ? "–" : (x < 0 ? "-$" :
 /* direction: is the POOL below/above fair (side-agnostic). Never colour alone: arrow + word + number. */
 const dirTxt = (b) => b == null ? "–" : Math.abs(b) < 1 ? "● at fair" : b < 0 ? `▼ ${fmt(-b, 1)} bps below fair` : `▲ ${fmt(b, 1)} bps above fair`;
 const dirWord = (b) => b == null ? "–" : Math.abs(b) < 1 ? "● at fair" : b < 0 ? "▼ below fair" : "▲ above fair";
+/* thin pool: the pool mid is not an executable price (one side is thin) -> label it instead of showing the mid gap */
+const thinOf = (n) => !!(n && (n.thinPool || n.executable?.thinPool));
 const dirCls = (b) => b == null || Math.abs(b) < 1 ? "at" : b < 0 ? "below" : "above";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 /* header status chip: short text, detail in title; amber when data is older than 60 s */

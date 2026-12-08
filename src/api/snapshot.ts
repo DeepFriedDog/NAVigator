@@ -5,6 +5,7 @@
  */
 import { tradeChecks } from "../partners/checks.js";
 import { allNames } from "./fair.js";
+import { executableGap } from "./executable.js";
 import { pretradeDecision, type PretradeDecision } from "./pretrade.js";
 
 export interface SnapshotRow {
@@ -23,6 +24,8 @@ export interface SnapshotRow {
   flags: string[];
   swapUrl: string | null;
   fairValueOnly?: boolean;
+  thinPool?: boolean;
+  executable?: ReturnType<typeof executableGap>;
 }
 
 export function marketSnapshot(opts: {
@@ -60,7 +63,7 @@ export function marketSnapshot(opts: {
       pendingBps: corp?.pendingBps ?? null,
       flags: Array.isArray(n.fair?.flags) ? n.fair.flags : [],
       swapUrl: hasPool ? `${opts.origin}/swap?symbol=${encodeURIComponent(n.symbol)}&side=buy` : null,
-      ...(hasPool ? {} : { fairValueOnly: true }),
+      ...(hasPool ? { thinPool: !!executableGap(n)?.thinPool, executable: executableGap(n) } : { fairValueOnly: true }),
     };
   });
   const counts = { go: 0, caution: 0, "no-go": 0, block: 0 };

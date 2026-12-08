@@ -5,6 +5,7 @@
  */
 import { allNames, fairPayload, findName, gapRow, swapLink, type CorporateHint } from "./fair.js";
 import { COVERAGE, COVERAGE_TEXT, SYMBOL_FORMS } from "./coverage.js";
+import { thinVerdict } from "./executable.js";
 
 export const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SYM = { type: "string", description: `Coinbase tokenized stock on Base: ${SYMBOL_FORMS}. ${COVERAGE.total} names covered; call list_stocks.` };
@@ -33,13 +34,13 @@ function call(name: string, a: any, c: McpCtx) {
   if (name === "list_stocks") { const all = allNames(snap); return text({ count: all.length, withPool: (snap.names ?? []).length, stocks: all.map((n: any) => ({ symbol: n.symbol, ticker: n.symbol.replace(/c$/, ""), token: n.token, pool: n.pool ?? null, hyperliquid: n.hlCoin, ...(n.fairOnly ? { fairValueOnly: true } : {}) })) }); }
   if (name === "get_gap" && !a?.symbol) {
     const rows = allNames(snap).map((n: any) => gapRow(n, c.origin)).filter((r: any) => r.gapBps != null).sort((x: any, y: any) => x.gapBps - y.gapBps);
-    return text({ timestamp: snap.ts, block: snap.block, note: "gapBps < 0: pool below fair (cheap to buy); > 0: above fair (cheap to sell). Pool fee not included.", rows: rows.slice(0, Math.min(50, Math.max(1, Number(a?.limit) || 10))) });
+    return text({ timestamp: snap.ts, block: snap.block, note: "gapBps < 0: pool below fair (cheap to buy); > 0: above fair (cheap to sell). Pool fee not included. gapBps is the pool MID: on a thin (one-sided) pool it is not a tradable premium, so check thinPool and executable.sizes (executable buy/sell vs fair at $100 and $1k, fee + price impact included).", rows: rows.slice(0, Math.min(50, Math.max(1, Number(a?.limit) || 10))) });
   }
   const n = findName(snap, a?.symbol);
   if (!n) return text({ error: `unknown symbol ${String(a?.symbol ?? "").slice(0, 20)}; call list_stocks` }, true);
   if (name === "get_fair_value") return text({ ...fairPayload(snap, n, { origin: c.origin, corporate: c.corporate(n) }), partners: c.badges(n) });
   if (name === "get_gap" && n.fairOnly) { const r = gapRow(n, c.origin); return text({ ...r, cheapNow: null, answer: r.fair == null ? `No fair value for ${n.symbol} right now.` : `${n.symbol} fair value is $${r.fair}. It has no Aerodrome pool on Base, so there is no pool price to compare.`, timestamp: snap.ts }); }
-  if (name === "get_gap") { const r = gapRow(n, c.origin); const g = r.gapBps; return text({ ...r, cheapNow: g != null && g < 0, answer: g == null ? `No fair value for ${n.symbol} right now.` : Math.abs(g) < 1 ? `${n.symbol} is at fair value.` : g < 0 ? `${n.symbol} pool is ${(-g).toFixed(1)} bps below fair value: cheap to buy (before the pool fee).` : `${n.symbol} pool is ${g.toFixed(1)} bps above fair value: expensive to buy, good to sell.`, timestamp: snap.ts }); }
+  if (name === "get_gap") { const r = gapRow(n, c.origin); const g = r.gapBps; const tv = thinVerdict((r as any).executable ?? null); if (tv) return text({ ...r, cheapNow: null, answer: `${n.symbol}: ${tv}. The pool-mid gap (${g} bps) is not a tradable premium; use the executable buy/sell numbers.`, timestamp: snap.ts }); return text({ ...r, cheapNow: g != null && g < 0, answer: g == null ? `No fair value for ${n.symbol} right now.` : Math.abs(g) < 1 ? `${n.symbol} is at fair value.` : g < 0 ? `${n.symbol} pool is ${(-g).toFixed(1)} bps below fair value: cheap to buy (before the pool fee).` : `${n.symbol} pool is ${g.toFixed(1)} bps above fair value: expensive to buy, good to sell.`, timestamp: snap.ts }); }
   if (name === "get_swap_link" && n.fairOnly) return text({ error: `${n.symbol} has no Aerodrome pool on Base: fair value only, no Fair Swap link` }, true);
   if (name === "get_swap_link") { const side = a?.side === "sell" ? "sell" : "buy"; const amt = Number(a?.amount); return text({ symbol: n.symbol, side, url: swapLink(c.origin, n.symbol, side, amt > 0 ? amt : undefined), note: "Opens NAVigator Fair Swap: live quote vs fair value, signed in the user's own wallet. Not available to US persons." }); }
   return null;

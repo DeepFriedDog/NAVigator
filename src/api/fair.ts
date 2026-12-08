@@ -4,6 +4,8 @@
  * Names without a usable Aerodrome pool (snap.fairOnly) get the same fair value with pool fields set to null.
  * Pure function of a collector snapshot (no I/O), shared by GET /api/fair/:symbol, the MCP tools and alerts.
  */
+import { executableGap, thinVerdict } from "./executable.js";
+
 export interface FairOpts { origin: string; corporate?: CorporateHint | null }
 export interface CorporateHint { type: string; perShare: number | null; recordDate: string | null; expectedAdjustmentDate: string | null; status: string; source: string; url: string | null; pendingBps: number | null; pendingNow: boolean }
 
@@ -27,13 +29,16 @@ export function fairPayload(snap: any, n: any, o: FairOpts) {
   const gap = n.fair?.dexVsFairBps ?? null;
   const hasPool = !n.fairOnly;
   const verdict = !hasPool ? (n.fair?.price != null ? "fair value only (no Aerodrome pool)" : "no fair value") : gap == null ? "no fair value" : Math.abs(gap) < 1 ? "at fair" : gap < 0 ? "pool below fair (cheap to buy)" : "pool above fair (cheap to sell)";
+  const xg = hasPool ? executableGap(n) : null;
+  const verdictOut = thinVerdict(xg) ?? verdict;
   const c = o.corporate ?? null;
   const adjFair = c?.pendingNow && c.perShare && n.fair?.price ? n.fair.price + c.perShare * n.multiplier : null;
   return {
     symbol: n.symbol, token: n.token, chainId: 8453,
     fair: n.fair?.price ?? null, fairSource: n.fair?.source ?? "NONE",
     perShare: n.fair?.hlPerShare ?? null, multiplier: n.multiplier,
-    poolPrice: n.dexMid ?? null, gapBps: gap, verdict,
+    poolPrice: n.dexMid ?? null, gapBps: gap, verdict: verdictOut,
+    ...(hasPool ? { thinPool: !!xg?.thinPool, executable: xg } : {}),
     pool: hasPool ? { address: n.pool, venue: "Aerodrome Slipstream", feeBps: n.poolMeta?.feePips != null ? n.poolMeta.feePips / 100 : null } : null,
     ...(hasPool ? {} : { fairValueOnly: true, poolNote: n.poolNote ?? "no Aerodrome USDC pool with usable depth" }),
     nav: { price: n.nav?.price ?? null, source: n.nav?.source ?? "none", ageSec: n.nav?.ageSec ?? null, fresh: !!n.nav?.fresh, vsFairBps: n.fair?.navVsHlBps ?? null },
@@ -57,5 +62,6 @@ export function fairPayload(snap: any, n: any, o: FairOpts) {
 export function gapRow(n: any, origin: string) {
   const gap = n.fair?.dexVsFairBps ?? null;
   const hasPool = !n.fairOnly;
-  return { symbol: n.symbol, fair: n.fair?.price ?? null, poolPrice: n.dexMid ?? null, gapBps: gap, fairSource: n.fair?.source ?? "NONE", label: n.fair?.label ?? null, closedHours: !!(n.fair?.label) || (n.fair?.flags ?? []).includes("NAV_HELD"), swapUrl: hasPool ? swapLink(origin, n.symbol, gap != null && gap > 0 ? "sell" : "buy") : null, ...(hasPool ? {} : { fairValueOnly: true }) };
+  const xg = hasPool ? executableGap(n) : null;
+  return { symbol: n.symbol, fair: n.fair?.price ?? null, poolPrice: n.dexMid ?? null, gapBps: gap, ...(hasPool ? { thinPool: !!xg?.thinPool, executable: xg } : {}), fairSource: n.fair?.source ?? "NONE", label: n.fair?.label ?? null, closedHours: !!(n.fair?.label) || (n.fair?.flags ?? []).includes("NAV_HELD"), swapUrl: hasPool ? swapLink(origin, n.symbol, gap != null && gap > 0 ? "sell" : "buy") : null, ...(hasPool ? {} : { fairValueOnly: true }) };
 }

@@ -106,10 +106,10 @@ async function loadMarkets() {
   const tiles = snap.names.filter(n => n.lp !== false);
   if (!tiles.some(n => n.symbol === sym)) tiles.splice(tiles.length - 1, 1, snap.names.find(n => n.symbol === sym));
   $("symSelLbl").textContent = `More stocks (${snap.names.length})`;
-  $("symSel").innerHTML = `<option value="">Pick a stock…</option>` + [...snap.names].sort((a, b) => a.symbol.localeCompare(b.symbol)).map(n => `<option value="${n.symbol}" ${n.symbol === sym ? "selected" : ""}>${n.symbol} · ${n.fair.dexVsFairBps == null ? "–" : Math.abs(n.fair.dexVsFairBps) < 1 ? "● at fair" : (n.fair.dexVsFairBps < 0 ? "▼ " : "▲ ") + fmt(Math.abs(n.fair.dexVsFairBps), 1) + " bps"}</option>`).join("");
+  $("symSel").innerHTML = `<option value="">Pick a stock…</option>` + [...snap.names].sort((a, b) => a.symbol.localeCompare(b.symbol)).map(n => `<option value="${n.symbol}" ${n.symbol === sym ? "selected" : ""}>${n.symbol} · ${thinOf(n) ? "thin pool" : n.fair.dexVsFairBps == null ? "–" : Math.abs(n.fair.dexVsFairBps) < 1 ? "● at fair" : (n.fair.dexVsFairBps < 0 ? "▼ " : "▲ ") + fmt(Math.abs(n.fair.dexVsFairBps), 1) + " bps"}</option>`).join("");
   $("symSel").onchange = () => { const v = $("symSel").value; if (v && v !== sym) pick(v); };
   $("markets").innerHTML = tiles.map(n => `<div class="mk ${n.symbol === sym ? "sel" : ""}" data-s="${n.symbol}" role="radio" aria-checked="${n.symbol === sym}" tabindex="0" title="Pool fee ${fmt(n.poolMeta.feePips / 100, 2)} bps · fair source ${n.fair.source}">
-    <div class="sym">${n.symbol}<span class="dir ${dirCls(n.fair.dexVsFairBps)}">${dirTxt(n.fair.dexVsFairBps)}</span></div>
+    <div class="sym">${n.symbol}<span class="dir ${thinOf(n) ? "at" : dirCls(n.fair.dexVsFairBps)}">${thinOf(n) ? "Thin pool" : dirTxt(n.fair.dexVsFairBps)}</span></div>
     <div class="px">$${fmt(n.dexMid)}</div><div class="fair">Fair $${fmt(n.fair.price)}</div>
     ${n.paused ? '<div class="warn sub">⚠ Paused by the issuer</div>' : ""}</div>`).join("");
   document.querySelectorAll(".mk").forEach(el => {
@@ -267,10 +267,11 @@ function renderEdge() {
   const q = lastQuote, has = !!(q && q.costVsFairBps != null && q.symbol === sym && q.side === side);
   const v = has ? q.costVsFairBps : n.fair.dexVsFairBps;
   $("edgeTitle").textContent = has ? `Your quote vs fair value · ${side === "buy" ? "Buy" : "Sell"} ${sym}` : `Pool vs fair value · ${sym}`;
-  $("edgeVal").innerHTML = `${fmt(Math.abs(v ?? 0), 1)}<small>bps</small>`;
+  const thinHero = !has && thinOf(n);
+  $("edgeVal").innerHTML = thinHero ? `Thin pool` : `${fmt(Math.abs(v ?? 0), 1)}<small>bps</small>`;
   const w = $("edgeWord"); let word;
   if (has) { const k = v <= -AT ? "better" : v >= AT ? "worse" : "at"; w.className = `out ${k}`; word = { better: "✓ Better than fair", worse: "! Worse than fair", at: "● At fair" }[k]; }
-  else { w.className = "out at"; word = v == null ? "–" : Math.abs(v) < 1 ? "● Pool at fair" : v < 0 ? "▼ Pool below fair" : "▲ Pool above fair"; }
+  else { w.className = "out at"; word = thinHero ? "pool mid is not executable \u00b7 enter an amount for your price" : v == null ? "–" : Math.abs(v) < 1 ? "● Pool at fair" : v < 0 ? "▼ Pool below fair" : "▲ Pool above fair"; }
   w.textContent = word;
   if (word !== lastWord) { $("edge").setAttribute("aria-live", "polite"); lastWord = word; } else $("edge").setAttribute("aria-live", "off");
   $("edgeWhy").textContent = has
