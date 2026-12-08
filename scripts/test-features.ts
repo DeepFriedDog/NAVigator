@@ -238,6 +238,8 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
 ok(paid.every(([p]) => !p.includes("{")), "openapi: paid paths are concrete URLs (no {symbol} template for x402scan to register literally)");
 ok(paid.every(([, v]) => (v.get.parameters?.length ?? 0) > 0 || v.get.requestBody?.content?.["application/json"]?.schema?.type === "object"), "openapi: every paid operation declares an input schema (parameters or empty-object requestBody)");
 ok(doc.paths["/api/x402/fair/NVDAc"]?.get?.["x-path-template"] === "/api/x402/fair/{symbol}" && doc.paths["/api/x402/check/NVDAc"]?.get?.["x-path-template"] === "/api/x402/check/{symbol}", "openapi: symbol routes keep the canonical template in x-path-template");
+ok(Object.keys(doc.paths).every((p) => !p.includes("{")), "openapi: no path key (paid or free) is a {symbol} template");
+ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol}" && doc.paths["/api/check/NVDAc"]?.get?.["x-path-template"] === "/api/check/{symbol}" && doc.paths["/api/fair/NVDAc"]?.get?.security?.length === 0, "openapi: free symbol routes use concrete NVDAc URLs with x-path-template and stay security: []");
 {
   const bz = (r: string) => (bazaarExtensions(o + r) as any).bazaar;
   const routes = ["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/fair/%7Bsymbol%7D", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours"];

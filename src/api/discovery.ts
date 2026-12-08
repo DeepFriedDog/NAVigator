@@ -27,7 +27,6 @@ function paidDefs(c: X402Cfg): PaidDef[] {
   ];
 }
 
-const symbolParam = { name: "symbol", in: "path", required: true, description: "Coinbase tokenized stock symbol, for example NVDAc", schema: { type: "string", example: EXAMPLE_SYMBOL }, example: EXAMPLE_SYMBOL };
 /** Empty-object input schema for paid GET routes that take no inputs (x402scan: "Paid endpoint is missing an input schema"). */
 const noInputBody = { required: false, description: "No request body. This GET route takes no inputs.", content: { "application/json": { schema: { type: "object", properties: {}, additionalProperties: false } } } };
 const afterHoursQuery = { name: "days", in: "query", required: false, description: "Lookback in days for closed-hours pool samples, 1-14. Defaults to 7.", schema: { type: "string", example: "7" }, example: "7" };
@@ -47,10 +46,11 @@ export function openapiDoc(c: X402Cfg, origin: string): Record<string, unknown> 
       paths[d.path] = { get: { operationId: d.operationId, summary: d.summary, description: d.description, tags: ["Paid (x402)"], "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: usd(d.amount) }, protocols: [{ x402: {} }] }, ...tmpl, ...(parameters.length ? { parameters } : {}), ...noInput, responses: { "200": jsonOut("Fair-value data"), "402": { description: "Payment Required. x402 v2 requirements in the PAYMENT-REQUIRED header and JSON body: exact scheme, USDC on Base." } } } };
     }
   }
-  const free = (operationId: string, summary: string, description: string, withSymbol = false) => ({ get: { operationId, summary, description, tags: ["Free"], security: [], ...(withSymbol ? { parameters: [symbolParam] } : {}), responses: { "200": jsonOut("JSON payload") } } });
+  // Free symbol routes are listed under the concrete example URL too (x402scan registers OpenAPI path keys literally); x-path-template keeps the canonical template.
+  const free = (operationId: string, summary: string, description: string, pathTemplate?: string) => ({ get: { operationId, summary, description, tags: ["Free"], security: [], ...(pathTemplate ? { "x-path-template": pathTemplate } : {}), responses: { "200": jsonOut("JSON payload") } } });
   paths["/api/fair"] = free("freeFairAll", "Fair value, free tier", `Same data as the paid fair route, free for ${c.freePerMin} calls per minute per IP, then 402.`);
-  paths["/api/fair/{symbol}"] = free("freeFairOne", "Fair value for one stock, free tier", `Free for ${c.freePerMin} calls per minute per IP, then 402.`, true);
-  paths["/api/check/{symbol}"] = free("freeCheck", "Pre-trade check, free tier", "Free for 2 calls per minute per IP, then 402.", true);
+  paths["/api/fair/" + EXAMPLE_SYMBOL] = free("freeFairOne", "Fair value for one stock, free tier", `Free for ${c.freePerMin} calls per minute per IP, then 402. Any supported symbol works in place of ${EXAMPLE_SYMBOL} (/api/fair/{symbol}).`, "/api/fair/{symbol}");
+  paths["/api/check/" + EXAMPLE_SYMBOL] = free("freeCheck", "Pre-trade check, free tier", "Free for 2 calls per minute per IP, then 402. Any supported symbol works in place of " + EXAMPLE_SYMBOL + " (/api/check/{symbol}).", "/api/check/{symbol}");
   paths["/api/afterhours"] = free("freeAfterHours", "After-hours board, free", "Weekend and after-hours board, free.");
   paths["/mcp"] = { post: { operationId: "mcp", summary: "MCP server (Streamable HTTP, stateless, JSON-RPC)", description: "Nine free tools for fair value, gap, Fair Swap links, checks, session and proof lookups. POST JSON-RPC 2.0.", tags: ["Free"], security: [], requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { jsonrpc: { type: "string", example: "2.0" }, id: { type: "integer", example: 1 }, method: { type: "string", example: "tools/list" }, params: { type: "object" } }, required: ["jsonrpc", "method"] } } } }, responses: { "200": jsonOut("JSON-RPC response") } } };
   const net = c.network, asset = USDC[net]?.asset;
