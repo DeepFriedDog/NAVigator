@@ -21,7 +21,7 @@ import { HistoryStore } from "./history.js";
 import { fairPayload, findName, gapRow } from "../api/fair.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
-import { b64, checkFacilitator, gate, paidRoute, paymentInfo, x402Config, type FacilitatorStatus } from "../api/x402.js";
+import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
 import { llmsTxt, openapiDoc, x402Manifest } from "../api/discovery.js";
 import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/alerts.js";
@@ -108,6 +108,10 @@ const MCP_OPEN = new Set(["initialize", "notifications/initialized", "ping", "to
 async function mcpOpenForBlocked(req: http.IncomingMessage, url: URL): Promise<boolean> {
   if (url.pathname !== "/mcp" || req.method !== "POST") return false;
   try { const t = await readBody(req); (req as any).__mcpBody = t; const m = JSON.parse(t); return !!m && !Array.isArray(m) && typeof m.method === "string" && MCP_OPEN.has(m.method); } catch { return false; }
+}
+/** A blocked-region request carrying a payment header (x402 v2 PAYMENT-SIGNATURE, legacy X-PAYMENT) is refused before any verify or settle. */
+function hasPaymentHeader(req: http.IncomingMessage): boolean {
+  return PAYMENT_REQUEST_HEADERS.some((h) => { const v = req.headers[h]; return Array.isArray(v) ? v.some(Boolean) : !!v; });
 }
 /** Separate per-IP minute windows per feature. */
 const buckets = new Map<string, number[]>();
@@ -208,6 +212,12 @@ http.createServer(async (req, res) => {
     }
   }
   const { cc, via } = country(req, url);
+  // Paid routes, blocked region: an unpaid request gets the normal 402 challenge (price and requirements only, no data), so directories can
+  // verify the paywall. A request carrying a payment header still gets 451 below, before the gate verifies or settles anything.
+  if (cc && cfg.geo.blockedCountries.includes(cc) && blockedRegionPaidAction(url.pathname, hasPaymentHeader(req), !!X402.payTo, X402.amount) === "challenge") {
+    const pr = paymentRequired(X402, origin(req) + url.pathname, "PAYMENT-SIGNATURE header is required");
+    return sendX(res, 402, req.method === "HEAD" ? "" : JSON.stringify(pr), { "PAYMENT-REQUIRED": b64(pr) });
+  }
   if (cc && cfg.geo.blockedCountries.includes(cc) && !(await mcpOpenForBlocked(req, url))) {
     return send(res, 451, `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0A0D13"><title>NAVigator · not available in your region</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0A0D13;color:#E9EDF3;font:400 15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px;box-sizing:border-box}.b{max-width:520px;background:#11161F;border:1px solid #3A4558;border-radius:16px;padding:32px;box-shadow:0 1px 2px rgba(0,0,0,.4)}.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;margin-bottom:20px}h2{font-size:22px;line-height:1.25;margin:0 0 12px;font-weight:600}p{color:#A3ADBF;margin:0 0 10px}code{font:500 13px ui-monospace,"JetBrains Mono",monospace;color:#E9EDF3;background:#0D1118;border:1px solid #2A3445;border-radius:6px;padding:1px 6px}</style></head><body><main class="b" role="main"><div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</div><h2>NAVigator isn't available in your region</h2><p>This service isn't offered to persons in the United States or its territories. Detected region: <code>${cc}</code>.</p><p>No wallet connection, quotes or transactions are offered on this page.</p></main></body></html>`, "text/html; charset=utf-8");
   }

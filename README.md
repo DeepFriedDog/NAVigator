@@ -6,7 +6,7 @@ NAVigator provides liquidity to **Coinbase tokenized-stock (B20) pools on Aerodr
 
 > **Not available to US persons.** The app returns HTTP 451 to the US and its territories (PR, GU, VI, AS, MP, UM), using an offline IP-to-country lookup on the first `X-Forwarded-For` address. Live demo: https://navigator-stocks.up.railway.app
 >
-> Exceptions that carry no market data: `/openapi.json`, `/.well-known/x402`, `/llms.txt`, a `GET`/`HEAD` info reply on `/mcp`, and the MCP handshake and listings (`initialize`, `ping`, `tools/list`, `resources/list`, `prompts/list`) so directories and clients can discover the service. Every data route, every paid route and `tools/call` still answer 451 from the US.
+> Exceptions that carry no market data: `/openapi.json`, `/.well-known/x402`, `/llms.txt`, a `GET`/`HEAD` info reply on `/mcp`, and the MCP handshake and listings (`initialize`, `ping`, `tools/list`, `resources/list`, `prompts/list`) so directories and clients can discover the service. Every data route and `tools/call` still answer 451 from the US. On a paid route (`/api/x402/...`), an unpaid request from the US gets the normal 402 challenge (price and payment requirements only, no data), so directories can verify the paywall. A request from the US that carries a payment header (`PAYMENT-SIGNATURE` or legacy `X-PAYMENT`) still gets 451, before anything is verified or settled.
 
 ## Status: phase 1 (read-only)
 This phase places no orders, holds no keys, moves no funds and sends no transactions. It contains:

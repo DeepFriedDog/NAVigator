@@ -4,7 +4,7 @@
  * x402.org TESTNET facilitator (Base Sepolia) to check the /verify round trip rejects it.
  *   npx tsx scripts/test-features.ts [--live-facilitator]
  */
-import { b64, bazaarExtensions, CDP_FACILITATOR, facilitatorHeaders, gate, paidFairRoute, paidRoute, paymentInfo, unb64, x402Config } from "../src/api/x402.js";
+import { b64, bazaarExtensions, CDP_FACILITATOR, facilitatorHeaders, blockedRegionPaidAction, gate, paidFairRoute, paidRoute, paymentInfo, PAYMENT_REQUEST_HEADERS, unb64, x402Config } from "../src/api/x402.js";
 import { cdpJwt, cdpKey } from "../src/api/cdp-auth.js";
 import { exitPnl, hip3TakerBps, netEdge, walk } from "../src/paper/costs.js";
 import { PaperEngine, netEvents, paperParams } from "../src/paper/engine.js";
@@ -236,5 +236,14 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   ok(paid.every(([p, v]) => { const m = man.resources.find((r: any) => r.resource.replace(o, "").replace(/\/NVDAc$/, "/{symbol}") === p); return m && Number(v.get["x-payment-info"].price.amount) * 1e6 === Number(m.accepts[0].amount); }), "openapi prices equal manifest prices");
   ok(JSON.stringify(doc).indexOf("PRIVATE") < 0 && /\$0\.005 per call/.test(llmsTxt(dc, o)), "llms.txt lists prices");
   ok(x402Manifest(x402Config({}), o).resources.length === 0 && Object.keys(openapiDoc(x402Config({}), o).paths as any).every((p) => !p.startsWith("/api/x402")), "payments off: no paid routes advertised");
+}
+// blocked regions: unpaid request to a paid route -> 402 challenge; a request carrying a payment header -> 451
+{
+  const a = (p: string, pay = false, on = true) => blockedRegionPaidAction(p, pay, on);
+  ok(["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours"].every((p) => a(p) === "challenge"), "geo: unpaid paid-route requests get the 402 challenge");
+  ok(["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours"].every((p) => a(p, true) === "block"), "geo: paid-route requests with a payment header stay 451");
+  ok(["/api/fair", "/api/fair/NVDAc", "/api/check/NVDAc", "/api/afterhours", "/api/x402", "/mcp", "/"].every((p) => a(p) === "none" && a(p, true) === "none"), "geo: free routes, /api/x402 info and pages are not exempted");
+  ok(a("/api/x402/snapshot", false, false) === "none", "geo: payments off -> no challenge exemption");
+  ok(PAYMENT_REQUEST_HEADERS.includes("payment-signature") && PAYMENT_REQUEST_HEADERS.includes("x-payment"), "geo: v2 and legacy payment headers both count");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);

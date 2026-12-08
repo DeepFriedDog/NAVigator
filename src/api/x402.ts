@@ -222,6 +222,15 @@ function routeTags(route: PaidRoute | null): string[] {
   return ["stocks", "fair-value", "base"];
 }
 
+/** Payment request headers: x402 v2 PAYMENT-SIGNATURE and the legacy X-PAYMENT. Node lowercases header names. */
+export const PAYMENT_REQUEST_HEADERS = ["payment-signature", "x-payment"] as const;
+
+/** Geo decision for a blocked region. "challenge" = serve the unpaid 402 (price and requirements only); "block" = 451; "none" = not a paid route. */
+export function blockedRegionPaidAction(pathname: string, hasPaymentHeader: boolean, paymentsOn: boolean, fairAmount = "1000"): "challenge" | "block" | "none" {
+  if (!paymentsOn || !pathname.startsWith("/api/x402/") || !paidRoute(pathname, fairAmount)) return "none";
+  return hasPaymentHeader ? "block" : "challenge";
+}
+
 /** x402 v2 bazaar discovery metadata for Agentic Market indexing (no SDK). Empty object when the URL is not a paid route. */
 export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
   const route = paidRoute(resourceUrl);
