@@ -18,7 +18,7 @@ import { makeClient } from "../data/aerodrome.js";
 import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, legs, minOut, quote, toRaw, whyReverted, type Side, type SwapName } from "../swap/swap.js";
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
-import { fairPayload, findName, gapRow } from "../api/fair.js";
+import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, type FacilitatorStatus } from "../api/x402.js";
@@ -156,8 +156,9 @@ export function country(req: http.IncomingMessage, url: URL): { cc: string | nul
 const hits = new Map<string, number[]>();
 function limited(ip: string, perMin: number) { const now = Date.now(); const a = (hits.get(ip) ?? []).filter((t) => now - t < 60_000); a.push(now); hits.set(ip, a); if (hits.size > 5000) hits.clear(); return a.length > perMin; }
 function swapName(snap: any, symbol: string | null): SwapName & { fair: number | null; dexMid: number; fairSource: string; snapTs: string } {
-  const n = snap?.names?.find((x: any) => x.symbol === symbol);
+  const n = findName(snap, symbol);
   if (!n) throw new Error("unknown symbol");
+  if (!n.pool || !n.poolMeta) throw new Error(`${n.symbol} has no Aerodrome pool on Base: fair value only (no quote or swap)`);
   return { symbol: n.symbol, pool: n.pool, token: n.token, tickSpacing: n.poolMeta.tickSpacing, tokenDecimals: n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0, paused: n.paused, fair: n.fair?.price ?? null, dexMid: n.dexMid, fairSource: n.fair?.source, snapTs: snap.ts };
 }
 const isAddr = (a: string | null): a is `0x${string}` => !!a && /^0x[0-9a-fA-F]{40}$/.test(a);
@@ -270,13 +271,13 @@ http.createServer(async (req, res) => {
     const prefix = paidOnly ? "/api/x402/fair/" : "/api/fair/";
     const sym = decodeURIComponent(url.pathname.slice(prefix.length) || "");
     const n = sym ? findName(snap, sym) : null;
-    if (sym && !n) return sendX(res, 404, JSON.stringify({ error: "unknown symbol", supported: snap.names.map((x: any) => x.symbol) }));
+    if (sym && !n) return sendX(res, 404, JSON.stringify({ error: "unknown symbol", supported: allNames(snap).map((x: any) => x.symbol) }));
     const resourceUrl = origin(req) + url.pathname;
     const g = await gate(X402, req.headers, resourceUrl, paidOnly || over("fair:" + ip, X402.freePerMin));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     const ne = (s: string) => { const r = paper.edges[s]; return r ? { netBps: r.netBps, netUsd: r.netUsd, notionalUsd: paper.p.notionalUsd, hedged: r.hedged, execGapBps: r.execGapBps, at: new Date(r.t).toISOString(), ...(r.skip ? { skip: r.skip } : {}) } : null; };
     const body = n ? { ...fairPayload(snap, n, { origin: origin(req), corporate: corporateOf(n) }), netEdge: ne(n.symbol), partners: badgesOf(n), payments: paymentInfo(X402) }
-      : { timestamp: snap.ts, block: snap.block, session: snap.session, count: snap.names.length, stocks: snap.names.map((x: any) => ({ ...gapRow(x, origin(req)), netBps: paper.edges[x.symbol]?.netBps ?? null })), payments: paymentInfo(X402) };
+      : { timestamp: snap.ts, block: snap.block, session: snap.session, count: allNames(snap).length, withPool: snap.names.length, stocks: allNames(snap).map((x: any) => ({ ...gapRow(x, origin(req)), netBps: paper.edges[x.symbol]?.netBps ?? null })), payments: paymentInfo(X402) };
     if (g.kind === "paid") {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
@@ -294,6 +295,7 @@ http.createServer(async (req, res) => {
     const fromPath = url.pathname === "/api/x402/check" || url.pathname === "/api/check" || url.pathname === "/api/x402/check/" || url.pathname === "/api/check/" ? "" : url.pathname.slice(prefix.length);
     const sym = decodeURIComponent(fromPath || url.searchParams.get("symbol") || "");
     if (!sym) return sendX(res, 400, JSON.stringify({ error: "symbol is required", hint: "/api/x402/check/{symbol}?side=buy&amount=1000" }));
+    { const cs = liveSnap(); const cn = cs ? findName(cs, sym) : null; if (cn?.fairOnly) return sendX(res, 400, JSON.stringify({ error: `${cn.symbol} has no Aerodrome pool on Base: fair value only, nothing to check. Use /api/fair/${cn.symbol}.`, payments: paymentInfo(X402) })); }
     const resourceUrl = origin(req) + url.pathname;
     const g = await gate(X402, req.headers, resourceUrl, checkPaid || over("check:" + ip, 2));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);

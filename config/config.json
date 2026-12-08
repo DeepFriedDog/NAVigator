@@ -228,6 +228,137 @@
       "token": "0xb2000000000000000000007790ed6E48e06eD935",
       "hlCoin": "xyz:GME",
       "lp": false
+    },
+    {
+      "symbol": "HIMSc",
+      "pool": "0x41D7793FAa4Ca181B6f021423fF3F9015C00b2ff",
+      "token": "0xB20000000000000000000043a599976181Bcf336",
+      "hlCoin": "xyz:HIMS",
+      "lp": false
+    },
+    {
+      "symbol": "NOWc",
+      "pool": "0xe2935CD42271a31afDeDAEebc1e491214202E6b0",
+      "token": "0xB20000000000000000000082Cd2C7801305808Df",
+      "hlCoin": "xyz:NOW",
+      "lp": false
+    }
+  ],
+  "fairOnly": [
+    {
+      "symbol": "SKHYc",
+      "token": "0xb200000000000000000000187f7071D6E321a7d2",
+      "hlCoin": "xyz:SKHY"
+    },
+    {
+      "symbol": "QNTc",
+      "token": "0xb2000000000000000000003963C3bEAA3eba9bfc",
+      "hlCoin": "xyz:QNT"
+    },
+    {
+      "symbol": "ARMc",
+      "token": "0xB20000000000000000000026215D755356E5043f",
+      "hlCoin": "xyz:ARM"
+    },
+    {
+      "symbol": "USARc",
+      "token": "0xB200000000000000000000D80D163781a37A20F6",
+      "hlCoin": "xyz:USAR"
+    },
+    {
+      "symbol": "CBRSc",
+      "token": "0xb200000000000000000000720133EeDF525f93E2",
+      "hlCoin": "xyz:CBRS"
+    },
+    {
+      "symbol": "DELLc",
+      "token": "0xb20000000000000000000050fE6d1Ef35B02E8fD",
+      "hlCoin": "xyz:DELL"
+    },
+    {
+      "symbol": "CRWDc",
+      "token": "0xb200000000000000000000A0dE75786C9f8fC58c",
+      "hlCoin": "xyz:CRWD"
+    },
+    {
+      "symbol": "BMNRc",
+      "token": "0xB200000000000000000000eA2df44A307CaB279C",
+      "hlCoin": "xyz:BMNR"
+    },
+    {
+      "symbol": "RKLBc",
+      "token": "0xb200000000000000000000e8E50CBbb9a3861a3C",
+      "hlCoin": "xyz:RKLB"
+    },
+    {
+      "symbol": "PANWc",
+      "token": "0xb2000000000000000000008b934a18e189efe90f",
+      "hlCoin": "xyz:PANW"
+    },
+    {
+      "symbol": "SHAZc",
+      "token": "0xB2000000000000000000000D9947c759429e7fE5",
+      "hlCoin": "xyz:SHAZ"
+    },
+    {
+      "symbol": "IBMc",
+      "token": "0xb2000000000000000000009DB9ea88c3583B1EC8",
+      "hlCoin": "xyz:IBM"
+    },
+    {
+      "symbol": "TWSTc",
+      "token": "0xB200000000000000000000A15628dCEA6934EDE0",
+      "hlCoin": "xyz:TWST"
+    },
+    {
+      "symbol": "QCOMc",
+      "token": "0xB2000000000000000000005672D78eFF30D24665",
+      "hlCoin": "xyz:QCOM"
+    },
+    {
+      "symbol": "ZMc",
+      "token": "0xB2000000000000000000000E63b7B0b6BC5B9213",
+      "hlCoin": "xyz:ZM"
+    },
+    {
+      "symbol": "NOKc",
+      "token": "0xB2000000000000000000005ac674f707E357409c",
+      "hlCoin": "xyz:NOK"
+    },
+    {
+      "symbol": "RIVNc",
+      "token": "0xB2000000000000000000003e4249C65bd6c037d9",
+      "hlCoin": "xyz:RIVN"
+    },
+    {
+      "symbol": "RDDTc",
+      "token": "0xb20000000000000000000066242d4067724cB7A1",
+      "hlCoin": "xyz:RDDT"
+    },
+    {
+      "symbol": "AMATc",
+      "token": "0xb2000000000000000000009C1A6794874DdAb197",
+      "hlCoin": "xyz:AMAT"
+    },
+    {
+      "symbol": "EBAYc",
+      "token": "0xB2000000000000000000007578836b0Ff7780EB4",
+      "hlCoin": "xyz:EBAY"
+    },
+    {
+      "symbol": "LRCXc",
+      "token": "0xB20000000000000000000034975347FF1848AAb9",
+      "hlCoin": "xyz:LRCX"
+    },
+    {
+      "symbol": "BXc",
+      "token": "0xB200000000000000000000645c1Ec509E4261682",
+      "hlCoin": "xyz:BX"
+    },
+    {
+      "symbol": "GLWc",
+      "token": "0xB2000000000000000000008C06c1B3E7590ac982",
+      "hlCoin": "xyz:GLW"
     }
   ],
   "recorder": {

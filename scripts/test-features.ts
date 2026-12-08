@@ -19,6 +19,11 @@ import { llmsTxt, openapiDoc, x402Manifest } from "../src/api/discovery.js";
 import { events } from "../src/alerts/alerts.js";
 import { PartnerBadges } from "../src/partners/badges.js";
 import { score, shortAddr } from "../src/stats/fills.js";
+import { allNames, gapRow } from "../src/api/fair.js";
+import { marketSnapshot } from "../src/api/snapshot.js";
+import { TOOLS } from "../src/api/mcp.js";
+import { COVERAGE } from "../src/api/coverage.js";
+import { loadConfig } from "../src/config.js";
 
 let fails = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) fails++; };
 const PAY = "0x000000000000000000000000000000000000dEaD";
@@ -30,7 +35,7 @@ const snap = { ts: "2026-12-01T15:00:00Z", tsMs: Date.now(), block: 1, session: 
 const n = findName(snap, "nvda")!; ok(n?.symbol === "NVDAc", "findName accepts NVDA / case-insensitive");
 const fp = fairPayload(snap, n, { origin: "https://x" });
 ok(fp.gapBps === -31.7 && fp.verdict.startsWith("pool below") && fp.swapUrl === "https://x/swap?symbol=NVDAc&side=buy", "fair payload: gap, verdict, buy link");
-ok(fp.sources.length >= 3 && fp.nav.price === 157.1 && fp.pool.feeBps === 3, "fair payload: sources, NAV, fee bps");
+ok(fp.sources.length >= 3 && fp.nav.price === 157.1 && fp.pool!.feeBps === 3, "fair payload: sources, NAV, fee bps");
 
 // ---------- closed-hours UNIT_MISMATCH guard ----------
 {
@@ -256,5 +261,39 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(["/api/fair", "/api/fair/NVDAc", "/api/check/NVDAc", "/api/afterhours", "/api/x402", "/mcp", "/"].every((p) => a(p) === "none" && a(p, true) === "none"), "geo: free routes, /api/x402 info and pages are not exempted");
   ok(a("/api/x402/snapshot", false, false) === "none", "geo: payments off -> no challenge exemption");
   ok(PAYMENT_REQUEST_HEADERS.includes("payment-signature") && PAYMENT_REQUEST_HEADERS.includes("x-payment"), "geo: v2 and legacy payment headers both count");
+}
+// ---------- coverage: ticker / symbol / address input, fair-value-only names (no Aerodrome pool) ----------
+{
+  const fo = { symbol: "SKHYc", token: "0xb200000000000000000000187f7071D6E321a7d2", pool: null, poolNote: "no Aerodrome USDC pool with usable depth", fairOnly: true, hlCoin: "xyz:SKHY", multiplier: 1, paused: false, poolMeta: null, dexMid: null, exec: [], hl: { mid: 127.9, oracle: 127.88, bookSpreadBps: 0.8, dayNtlVlm: 5e7 }, nav: { price: null, source: "none", ageSec: null, fresh: false, feed: null }, fair: { price: 127.9, source: "HL_ORACLE", hlPerShare: 127.9, dexVsFairBps: null, navVsHlBps: null, flags: [], label: null, reason: null }, quote: null, swaps: [] };
+  const s2 = { ...snap, fairOnly: [fo] };
+  ok(findName(s2, "NVDAc")?.symbol === "NVDAc" && findName(s2, "$nvda")?.symbol === "NVDAc" && findName(s2, "0xB20000000000000000000078EE7CE2FE4908108C")?.symbol === "NVDAc", "findName: token symbol, $ticker and checksum-insensitive contract address");
+  ok(findName(s2, "SKHY")?.symbol === "SKHYc" && findName(s2, fo.token.toLowerCase())?.symbol === "SKHYc" && findName(snap, "SKHY") === null && findName(s2, "") === null && findName(s2, "ZZZZ") === null, "findName: fair-only names resolve by ticker and address; unknown / empty -> null");
+  ok(allNames(s2).length === 2 && allNames({ names: [] }).length === 0 && allNames(null).length === 0, "allNames: pooled + fair-only, tolerant of missing arrays");
+  const p = fairPayload(s2, findName(s2, "skhy"), { origin: "https://x" }) as any;
+  ok(p.pool === null && p.poolPrice === null && p.gapBps === null && p.swapUrl === null && p.fairValueOnly === true && p.fair === 127.9 && p.verdict === "fair value only (no Aerodrome pool)" && !p.sources.some((x: any) => /Aerodrome/.test(x.name)), "fair payload (no pool): fair value served, pool fields null, no swap link, no Aerodrome source");
+  const gr = gapRow(fo, "https://x") as any; ok(gr.swapUrl === null && gr.fairValueOnly === true && gr.poolPrice === null, "gapRow (no pool): no swap link");
+  ok((fairPayload(snap, n, { origin: "https://x" }) as any).fairValueOnly === undefined, "fair payload (pooled): unchanged shape, no fairValueOnly flag");
+  const ctx = { snap: () => s2, origin: "https://x", corporate: () => null, badges: () => ({}) };
+  const call = (name: string, args: any) => (handleMcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, ctx as any).json as any).result;
+  const ls = call("list_stocks", {}).structuredContent;
+  ok(ls.count === 2 && ls.withPool === 1 && ls.stocks.find((x: any) => x.symbol === "SKHYc")?.pool === null && ls.stocks.find((x: any) => x.symbol === "SKHYc")?.fairValueOnly === true && ls.stocks[0].ticker === "NVDA", "mcp list_stocks: every covered name, pool null for fair-only, ticker field");
+  ok(call("get_fair_value", { symbol: fo.token }).structuredContent.symbol === "SKHYc" && call("get_fair_value", { symbol: "NVDA" }).structuredContent.symbol === "NVDAc", "mcp get_fair_value: accepts contract address and plain ticker");
+  ok(call("get_swap_link", { symbol: "SKHY" }).isError === true && call("get_swap_link", { symbol: "NVDA" }).isError === false, "mcp get_swap_link: refused for fair-only names, works for pooled");
+  const gg = call("get_gap", { symbol: "SKHYc" }).structuredContent; ok(gg.gapBps === null && /no Aerodrome pool/.test(gg.answer), "mcp get_gap (no pool): explains there is no pool price");
+  ok(call("get_gap", {}).structuredContent.rows.every((r: any) => r.gapBps != null), "mcp get_gap list: only names with a pool gap");
+  const ms = marketSnapshot({ snap: s2, origin: "https://x", edges: {}, notionalUsd: 1000, corporate: () => null, badges: () => ({}) });
+  const msr = ms.stocks.find((r) => r.symbol === "SKHYc")!;
+  ok(ms.count === 2 && ms.withPool === 1 && msr.decision === "no-go" && msr.swapUrl === null && msr.fairValueOnly === true && msr.fair === 127.9, "paid snapshot: fair-only rows included as no-go with fair value and no swap link");
+  const cfgC = loadConfig();
+  const fos = cfgC.fairOnly ?? [];
+  const syms = [...cfgC.names.map((x) => x.symbol), ...fos.map((x) => x.symbol)];
+  const toks = [...cfgC.names.map((x) => x.token ?? ""), ...fos.map((x) => x.token)].map((t) => t.toLowerCase());
+  ok(COVERAGE.total === syms.length && COVERAGE.withPool === cfgC.names.length, `coverage constants match config (${syms.length} names, ${cfgC.names.length} with a pool)`);
+  ok(new Set(syms).size === syms.length && new Set(toks).size === toks.length && toks.every((t) => /^0xb2[0-9a-f]{38}$/.test(t)), "config: no duplicate symbols or tokens; every token is a Coinbase 0xb2... contract");
+  ok([...cfgC.names, ...fos].every((x: any) => x.hlCoin === "xyz:" + x.symbol.replace(/c$/, "")), "config: every name maps to the trade.xyz perp of the same ticker");
+  ok(fos.every((x: any) => !("pool" in x)) && cfgC.names.every((x) => /^0x[0-9a-fA-F]{40}$/.test(x.pool)), "config: fair-only names carry no pool; pooled names carry a pool address");
+  const dc2 = x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" }); const o2 = "https://nav.example";
+  ok(llmsTxt(dc2, o2).includes(`${COVERAGE.total} Coinbase tokenized stocks`) && JSON.stringify(openapiDoc(dc2, o2)).includes(`${COVERAGE.total} Coinbase tokenized stocks`) && JSON.stringify(x402Manifest(dc2, o2)).includes(`${COVERAGE.total} Coinbase tokenized stocks`), "discovery: llms.txt, OpenAPI and manifest state the coverage");
+  ok(TOOLS.find((t) => t.name === "list_stocks")!.description.includes(String(COVERAGE.total)) && /NVDA\)/.test(JSON.stringify(TOOLS[0].inputSchema)), "mcp tools: coverage and symbol forms in descriptions");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);

@@ -19,6 +19,7 @@ export const USDC: Record<string, { asset: `0x${string}`; name: string; version:
   "eip155:8453": { asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", name: "USD Coin", version: "2" },
   "eip155:84532": { asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", name: "USDC", version: "2" },
 };
+import { COVERAGE_TEXT } from "./coverage.js";
 import { cdpJwt, cdpKey, type CdpKey } from "./cdp-auth.js";
 export const CDP_FACILITATOR = "https://api.cdp.coinbase.com/platform/v2/x402";
 export interface X402Cfg { payTo: `0x${string}` | null; pending?: string; network: string; amount: string; facilitator: string; headers: Record<string, string>; cdp: CdpKey | null; freePerMin: number; maxTimeoutSeconds: number }
@@ -81,9 +82,9 @@ export function paidFairRoute(resourceUrl: string): { kind: "list" } | { kind: "
 }
 
 const BAZAAR_DESC_LIST = "NAVigator fair values for Coinbase tokenized stocks on Base. One row per stock: Aerodrome pool vs 24/7 Hyperliquid fair value, gap in bps, and a Fair Swap link. No path parameters. Not available to US persons.";
-const BAZAAR_DESC_SYMBOL = "NAVigator fair value for a Coinbase tokenized stock on Base. Compares the Aerodrome pool to 24/7 Hyperliquid fair value, with NAV, dividend and identity checks and a net quote after costs. Path parameter: symbol (for example NVDAc). Use before swapping, especially when US markets are closed. Not available to US persons.";
-const BAZAAR_DESC_CHECK = "Pre-trade check for a Coinbase tokenized stock on Base. Is this Aerodrome swap above or below 24/7 Hyperliquid fair value after pool fee, price impact and gas? Returns go, caution, no-go or block, plus the all-in edge in bps, session, NAV staleness and dividend flags. Query: side (buy|sell), amount. Path: symbol (for example NVDAc). Not available to US persons.";
-const BAZAAR_DESC_SNAPSHOT = "Batch snapshot of all Coinbase tokenized stocks NAVigator covers on Base (about 30 names). Each row: 24/7 Hyperliquid fair vs the Aerodrome pool, all-in net edge at $1,000, a go/no-go for a default buy, session and dividend flags. One paid call instead of polling each symbol. Not available to US persons.";
+const BAZAAR_DESC_SYMBOL = "NAVigator fair value for a Coinbase tokenized stock on Base. Compares the Aerodrome pool to 24/7 Hyperliquid fair value, with NAV, dividend and identity checks and a net quote after costs. Path parameter: symbol, as a token symbol (NVDAc), plain ticker (NVDA) or token address. Use before swapping, especially when US markets are closed. Not available to US persons.";
+const BAZAAR_DESC_CHECK = "Pre-trade check for a Coinbase tokenized stock on Base. Is this Aerodrome swap above or below 24/7 Hyperliquid fair value after pool fee, price impact and gas? Returns go, caution, no-go or block, plus the all-in edge in bps, session, NAV staleness and dividend flags. Query: side (buy|sell), amount. Path: symbol (NVDAc, NVDA or the token address). Not available to US persons.";
+const BAZAAR_DESC_SNAPSHOT = `Batch snapshot of all ${COVERAGE_TEXT}. Each row: 24/7 Hyperliquid fair vs the Aerodrome pool, all-in net edge at $1,000, a go/no-go for a default buy, session and dividend flags. One paid call instead of polling each symbol. Not available to US persons.`;
 const BAZAAR_DESC_AFTERHOURS = "Weekend and after-hours board for Coinbase tokenized stocks on Base. Official NAV feeds are 24/5 and hold the last close; Aerodrome still trades. Returns a confidence and staleness summary, live 24/7 fair vs pool gaps, and historical closed-hours sample counts. Query: days (1-14). Not available to US persons.";
 
 const BAZAAR_EXAMPLE_ROW = {

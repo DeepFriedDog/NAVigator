@@ -3,12 +3,13 @@
  * Spec: modelcontextprotocol.io/specification (protocol 2025-06-18; also answers 2025-03-26 / 2024-11-05 clients).
  * Read-only tools: nothing here signs, sends or holds funds. A swap link opens Fair Swap, where the user signs in their own wallet.
  */
-import { fairPayload, findName, gapRow, swapLink, type CorporateHint } from "./fair.js";
+import { allNames, fairPayload, findName, gapRow, swapLink, type CorporateHint } from "./fair.js";
+import { COVERAGE, COVERAGE_TEXT, SYMBOL_FORMS } from "./coverage.js";
 
 export const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SYM = { type: "string", description: "Coinbase tokenized stock symbol on Base, e.g. NVDAc (the trailing c is optional: NVDA works) or its token address" };
+const SYM = { type: "string", description: `Coinbase tokenized stock on Base: ${SYMBOL_FORMS}. ${COVERAGE.total} names covered; call list_stocks.` };
 export const TOOLS = [
-  { name: "get_fair_value", title: "Fair value of a tokenized stock", description: "Fair value (Hyperliquid HIP-3 perp x Coinbase share multiplier), Aerodrome pool price, gap in bps, issuer NAV, upcoming corporate action and sources for one Coinbase tokenized stock on Base.", inputSchema: { type: "object", properties: { symbol: SYM }, required: ["symbol"] }, annotations: { readOnlyHint: true, openWorldHint: true } },
+  { name: "get_fair_value", title: "Fair value of a tokenized stock", description: `Fair value (Hyperliquid HIP-3 perp x Coinbase share multiplier), Aerodrome pool price, gap in bps, issuer NAV, upcoming corporate action and sources for one Coinbase tokenized stock on Base. Covers ${COVERAGE_TEXT}; pool fields are null for fair-value-only names.`, inputSchema: { type: "object", properties: { symbol: SYM }, required: ["symbol"] }, annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "get_gap", title: "Is it cheap right now?", description: "Pool price vs fair value in bps (negative = pool below fair = cheap to buy) for one symbol, or for every supported stock sorted from cheapest when symbol is omitted.", inputSchema: { type: "object", properties: { symbol: SYM, limit: { type: "number", description: "max rows when listing (default 10)" } } }, annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "get_swap_link", title: "Fair Swap link", description: "A one-click NAVigator Fair Swap link (Aerodrome, Base) prefilled with symbol, side and amount. The user reviews the live quote vs fair value and signs in their own wallet. Nothing is executed by this tool.", inputSchema: { type: "object", properties: { symbol: SYM, side: { type: "string", enum: ["buy", "sell"] }, amount: { type: "number", description: "USDC to spend when buying, tokens when selling" } }, required: ["symbol"] }, annotations: { readOnlyHint: true } },
   { name: "get_net_quote", title: "Net quote for a size", description: "Exact Aerodrome quote for a size, and what it costs vs fair value after the pool fee, price impact and Base gas (all-in), the worst case at the slippage floor, and for buys the hedged round trip (Hyperliquid perp short + unwind). Also the market session and the independent token checks. Read-only; nothing is executed.", inputSchema: { type: "object", properties: { symbol: SYM, side: { type: "string", enum: ["buy", "sell"] }, amount: { type: "number", description: "USDC to spend when buying, tokens when selling" } }, required: ["symbol", "amount"] }, annotations: { readOnlyHint: true, openWorldHint: true } },
@@ -16,7 +17,7 @@ export const TOOLS = [
   { name: "get_market_session", title: "Are US markets open?", description: "Current US equity session (open / off-hours / closed) and what NAVigator's fair value is based on in this session. The pools trade 24/7; when markets are closed fair = Hyperliquid HIP-3 mid x multiplier and the official NAV holds its last print.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "get_after_hours", title: "After-hours proof board", description: "What happened while US markets were closed: Fair Swaps made after hours scored vs fair (from chain), how tightly each pool tracked fair, the live closed-hours gaps, paper-ledger closed-session stats.", inputSchema: { type: "object", properties: { days: { type: "number", description: "look-back in days, 1-14 (default 7)" } } }, annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "get_proof", title: "Proof card for a Fair Swap", description: "Onchain-scored Fair Swap fills with a shareable proof line ('Bought NVDAc 12.4 bps below fair, markets closed'), a PNG card URL and a proof page URL. Pass tx for one fill.", inputSchema: { type: "object", properties: { tx: { type: "string", description: "transaction hash (optional)" } } }, annotations: { readOnlyHint: true, openWorldHint: true } },
-  { name: "list_stocks", title: "Supported stocks", description: "Every tokenized stock NAVigator quotes, with token and pool addresses.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "list_stocks", title: "Supported stocks", description: `Every tokenized stock NAVigator covers: ${COVERAGE_TEXT}. Token and pool addresses (pool null = fair value only, no quote or swap).`, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
 ];
 
 export interface McpExt { quote: (a: { symbol: string; side: string; amount: number }) => Promise<any>; checks: (n: any) => any; session: () => any; afterHours: (days: number) => any; proof: (tx?: string) => any }
@@ -29,15 +30,17 @@ const text = (o: any, isError = false) => ({ content: [{ type: "text", text: JSO
 function call(name: string, a: any, c: McpCtx) {
   const snap = c.snap();
   if (!snap) return text({ error: "live data not ready yet, retry in a few seconds" }, true);
-  if (name === "list_stocks") return text({ stocks: snap.names.map((n: any) => ({ symbol: n.symbol, token: n.token, pool: n.pool, hyperliquid: n.hlCoin })) });
+  if (name === "list_stocks") { const all = allNames(snap); return text({ count: all.length, withPool: (snap.names ?? []).length, stocks: all.map((n: any) => ({ symbol: n.symbol, ticker: n.symbol.replace(/c$/, ""), token: n.token, pool: n.pool ?? null, hyperliquid: n.hlCoin, ...(n.fairOnly ? { fairValueOnly: true } : {}) })) }); }
   if (name === "get_gap" && !a?.symbol) {
-    const rows = snap.names.map((n: any) => gapRow(n, c.origin)).filter((r: any) => r.gapBps != null).sort((x: any, y: any) => x.gapBps - y.gapBps);
+    const rows = allNames(snap).map((n: any) => gapRow(n, c.origin)).filter((r: any) => r.gapBps != null).sort((x: any, y: any) => x.gapBps - y.gapBps);
     return text({ timestamp: snap.ts, block: snap.block, note: "gapBps < 0: pool below fair (cheap to buy); > 0: above fair (cheap to sell). Pool fee not included.", rows: rows.slice(0, Math.min(50, Math.max(1, Number(a?.limit) || 10))) });
   }
   const n = findName(snap, a?.symbol);
   if (!n) return text({ error: `unknown symbol ${String(a?.symbol ?? "").slice(0, 20)}; call list_stocks` }, true);
   if (name === "get_fair_value") return text({ ...fairPayload(snap, n, { origin: c.origin, corporate: c.corporate(n) }), partners: c.badges(n) });
+  if (name === "get_gap" && n.fairOnly) { const r = gapRow(n, c.origin); return text({ ...r, cheapNow: null, answer: r.fair == null ? `No fair value for ${n.symbol} right now.` : `${n.symbol} fair value is $${r.fair}. It has no Aerodrome pool on Base, so there is no pool price to compare.`, timestamp: snap.ts }); }
   if (name === "get_gap") { const r = gapRow(n, c.origin); const g = r.gapBps; return text({ ...r, cheapNow: g != null && g < 0, answer: g == null ? `No fair value for ${n.symbol} right now.` : Math.abs(g) < 1 ? `${n.symbol} is at fair value.` : g < 0 ? `${n.symbol} pool is ${(-g).toFixed(1)} bps below fair value: cheap to buy (before the pool fee).` : `${n.symbol} pool is ${g.toFixed(1)} bps above fair value: expensive to buy, good to sell.`, timestamp: snap.ts }); }
+  if (name === "get_swap_link" && n.fairOnly) return text({ error: `${n.symbol} has no Aerodrome pool on Base: fair value only, no Fair Swap link` }, true);
   if (name === "get_swap_link") { const side = a?.side === "sell" ? "sell" : "buy"; const amt = Number(a?.amount); return text({ symbol: n.symbol, side, url: swapLink(c.origin, n.symbol, side, amt > 0 ? amt : undefined), note: "Opens NAVigator Fair Swap: live quote vs fair value, signed in the user's own wallet. Not available to US persons." }); }
   return null;
 }
