@@ -48,9 +48,9 @@ export function requirements(c: X402Cfg, amount?: string) {
   return { scheme: "exact", network: c.network, amount: amount ?? c.amount, asset: u.asset, payTo: c.payTo, maxTimeoutSeconds: c.maxTimeoutSeconds, extra: { name: u.name, version: u.version } };
 }
 /** Prices (USDC atomic, 6 decimals) for paid shovel routes. Fair keeps the server default (X402_PRICE_ATOMIC / 1000 = $0.001). */
-export const X402_ROUTE_AMOUNT = { check: "5000", snapshot: "10000", afterhours: "5000" } as const;
+export const X402_ROUTE_AMOUNT = { check: "5000", snapshot: "10000", afterhours: "5000", guard: "2000" } as const;
 
-export type PaidKind = "fair-list" | "fair-symbol" | "check" | "snapshot" | "afterhours";
+export type PaidKind = "fair-list" | "fair-symbol" | "check" | "snapshot" | "afterhours" | "guard";
 export interface PaidRoute { kind: PaidKind; amount: string; symbol?: string }
 
 function pathnameOf(resourceUrl: string): string {
@@ -69,6 +69,7 @@ export function paidRoute(resourceUrl: string, fairAmount = "1000"): PaidRoute |
     if (check) return { kind: "check", amount: X402_ROUTE_AMOUNT.check, symbol: decodeURIComponent(check[1]) };
     if (path === "/api/x402/snapshot" || path === "/api/x402/snapshot/") return { kind: "snapshot", amount: X402_ROUTE_AMOUNT.snapshot };
     if (path === "/api/x402/afterhours" || path === "/api/x402/afterhours/") return { kind: "afterhours", amount: X402_ROUTE_AMOUNT.afterhours };
+    if (path === "/api/x402/guard" || path === "/api/x402/guard/") return { kind: "guard", amount: X402_ROUTE_AMOUNT.guard };
   } catch { /* ignore malformed URLs */ }
   return null;
 }
@@ -86,6 +87,7 @@ const BAZAAR_DESC_SYMBOL = "NAVigator fair value for a Coinbase tokenized stock 
 const BAZAAR_DESC_CHECK = "Pre-trade check for a Coinbase tokenized stock on Base. Is this Aerodrome swap above or below 24/7 Hyperliquid fair value after pool fee, price impact and gas? Returns go, caution, no-go or block, plus the all-in edge in bps, session, NAV staleness and dividend flags. Query: side (buy|sell), amount. Path: symbol (NVDAc, NVDA or the token address). Not available to US persons.";
 const BAZAAR_DESC_SNAPSHOT = `Batch snapshot of all ${COVERAGE_TEXT}. Each row: 24/7 Hyperliquid fair vs the Aerodrome pool, all-in net edge at $1,000, a go/no-go for a default buy, session and dividend flags. One paid call instead of polling each symbol. Not available to US persons.`;
 const BAZAAR_DESC_AFTERHOURS = "Weekend and after-hours board for Coinbase tokenized stocks on Base. Official NAV feeds are 24/5 and hold the last close; Aerodrome still trades. Returns a confidence and staleness summary, live 24/7 fair vs pool gaps, and historical closed-hours sample counts. Query: days (1-14). Not available to US persons.";
+const BAZAAR_DESC_GUARD = "Swap guard for a Coinbase tokenized stock on Base: one call before an Aerodrome swap that answers ok, warn or block with reasons. Compares the executable price at your USD size with 24/7 Hyperliquid fair value, flags thin pools, closed-market stale references, perp-feed issues, pools that cannot fill and fair-value-only tokens, and suggests a limit price. Defaults: ok up to 50 bps worse than fair, warn up to 150, block above (override with okBps, warnBps). Query: token, side, sizeUsd, optional expectedPrice, maxSlippageBps. Price-quality check only, not investment advice. Not available to US persons.";
 
 const BAZAAR_EXAMPLE_ROW = {
   symbol: "NVDAc",
@@ -162,6 +164,19 @@ const BAZAAR_EXAMPLE_AFTERHOURS = {
   confidence: { level: "high", marketOpen: false, phase: "closed", stocks: 30, stocksWithFair: 30, officialNavHeld: 30, staleOfficialNav: 0, liveGaps: 12, poolSamples: 840, days: 7, reasons: ["HIP-3 mid × multiplier fair is live while official NAV feeds are 24/5."] },
   now: [BAZAAR_EXAMPLE_ROW],
 };
+const BAZAAR_EXAMPLE_GUARD = {
+  verdict: "ok",
+  reasons: [{ code: "OFF_HOURS", level: "info", text: "US off-hours: fair value is the 24/7 Hyperliquid perp mid x multiplier." }, { code: "PRICE_VS_FAIR", level: "info", text: "Executable buy price at this size is 4.9 bps worse than fair value (ok up to 50 bps)." }],
+  symbol: "NVDAc", side: "buy", sizeUsd: 1000,
+  fairValue: { price: 157.1495, source: "HL_MID", label: null, flags: [] },
+  executable: { avgPx: 157.2265, costVsFairBps: 4.9, vsExpectedBps: null, canFill: true, poolMid: 157.1862, priceImpactBps: 2.6, amountOut: 6.3603 },
+  pool: { address: "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC", venue: "Aerodrome Slipstream", feeBps: 2.8, thinPool: false, note: "pool liquidity normal at $1k" },
+  session: { phase: "off-hours", label: "US off-hours", marketOpen: false },
+  thresholds: { okBps: 50, warnBps: 150, expectedPrice: null, maxSlippageBps: null },
+  suggestedLimitPrice: 157.93525, suggestedLimitBasis: "highest price within 50 bps of fair value",
+  timestamp: "2026-12-08T21:40:00.000Z",
+  disclaimer: "Price-quality check only: compares the executable price with fair value. Not investment advice.",
+};
 
 function httpGetSchema(opts?: { pathParamsSchema?: Record<string, unknown>; queryParamsSchema?: Record<string, unknown> }) {
   const inputProps: Record<string, unknown> = {
@@ -203,6 +218,18 @@ const CHECK_QUERY = {
     amount: { type: "string", description: "Human-unit input size (USDC for a buy, tokens for a sell). Defaults to 1000." },
   },
 };
+const GUARD_QUERY = {
+  properties: {
+    token: { type: "string", description: "Tokenized stock: token symbol (NVDAc), plain ticker (NVDA or $NVDA) or token address." },
+    side: { type: "string", enum: ["buy", "sell"], description: "Swap direction. Defaults to buy." },
+    sizeUsd: { type: "string", description: "Swap size in USD. Defaults to 1000, max 100000." },
+    expectedPrice: { type: "string", description: "Optional price you expect per token (USDC); the executable price is also checked against it." },
+    maxSlippageBps: { type: "string", description: "Optional tolerance in bps: vs expectedPrice when given, otherwise replaces the ok band vs fair." },
+    okBps: { type: "string", description: "Override the ok threshold (bps worse than fair). Default 50." },
+    warnBps: { type: "string", description: "Override the warn threshold (bps worse than fair); above it is block. Default 150." },
+  },
+  required: ["token"],
+};
 const AFTERHOURS_QUERY = {
   properties: { days: { type: "string", description: "Lookback in days for closed-hours pool samples, 1-14. Defaults to 7." } },
 };
@@ -225,6 +252,7 @@ function routeDescription(route: PaidRoute | null): string {
   if (route.kind === "fair-symbol") return BAZAAR_DESC_SYMBOL;
   if (route.kind === "check") return BAZAAR_DESC_CHECK;
   if (route.kind === "snapshot") return BAZAAR_DESC_SNAPSHOT;
+  if (route.kind === "guard") return BAZAAR_DESC_GUARD;
   return BAZAAR_DESC_AFTERHOURS;
 }
 
@@ -232,6 +260,7 @@ function routeTags(route: PaidRoute | null): string[] {
   if (route?.kind === "check") return ["stocks", "fair-value", "base", "pre-trade"];
   if (route?.kind === "snapshot") return ["stocks", "fair-value", "base", "batch"];
   if (route?.kind === "afterhours") return ["stocks", "fair-value", "base", "after-hours"];
+  if (route?.kind === "guard") return ["stocks", "fair-value", "base", "pre-trade", "swap-guard"];
   return ["stocks", "fair-value", "base"];
 }
 
@@ -276,6 +305,9 @@ export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
         routeTemplate: "/api/x402/check/:symbol",
       },
     };
+  }
+  if (route.kind === "guard") {
+    return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: { token: "NVDAc", side: "buy", sizeUsd: "1000" } }, output: { type: "json", example: BAZAAR_EXAMPLE_GUARD } }, schema: httpGetSchema({ queryParamsSchema: GUARD_QUERY }) } };
   }
   if (route.kind === "snapshot") {
     return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: {} }, output: { type: "json", example: BAZAAR_EXAMPLE_SNAPSHOT } }, schema: httpGetSchema({ queryParamsSchema: NO_QUERY }) } };

@@ -22,6 +22,7 @@ import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
 import { executableGap } from "../api/executable.js";
+import { evaluateGuard, parseGuardArgs, type GuardExec } from "../api/guard.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
 import { llmsTxt, openapiDoc, x402Manifest } from "../api/discovery.js";
@@ -197,6 +198,44 @@ async function swapQuote(url: URL) {
   const checks = tradeChecks(sn ? badgesOf(sn) : null, { paused: !!n.paused });
   return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, net, session: closed, checks, swapsEnabled: !!SUFFIX } };
 }
+/** Swap guard: live exact quote at the requested USD size + fair value, data-quality flags and token checks -> ok / warn / block. */
+async function runGuard(a: ReturnType<typeof parseGuardArgs>) {
+  const { snap, source } = current();
+  if (!snap || source.startsWith("bundled")) throw Object.assign(new Error("live fair value not ready yet; try again in a few seconds"), { status: 503 });
+  const n = findName(snap, a.token);
+  if (!n) throw Object.assign(new Error(`unknown token ${String(a.token ?? "").slice(0, 42)}; see /api/fair for the covered list`), { status: 400 });
+  const hasPool = !n.fairOnly && !!n.pool && !!n.poolMeta;
+  let exec: GuardExec | null = null;
+  if (hasPool) {
+    const sn: SwapName = { symbol: n.symbol, pool: n.pool, token: n.token, tickSpacing: n.poolMeta.tickSpacing, tokenDecimals: n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0, paused: n.paused };
+    const { decIn } = legs(cfg, sn, a.side);
+    const human = a.side === "buy" ? a.sizeUsd : a.sizeUsd / (n.dexMid || NaN);
+    try {
+      if (!(human > 0) || !Number.isFinite(human)) throw new Error("no pool price to size the sell");
+      const q = await quote(rpc, cfg, sn, a.side, toRaw(human.toFixed(Math.min(decIn, 18)), decIn));
+      const impact = (a.side === "buy" ? (q.avgPx - q.midBefore) / q.midBefore : (q.midBefore - q.avgPx) / q.midBefore) * 1e4;
+      exec = { avgPx: q.amountOutHuman > 0 ? q.avgPx : null, midBefore: q.midBefore, impactBps: impact, amountOut: q.amountOutHuman };
+    } catch (e: any) {
+      const msg = String(e?.shortMessage ?? e?.message ?? e);
+      if (!/revert|liquidity|SPL|no pool price/i.test(msg)) throw Object.assign(new Error("executable quote unavailable right now; try again"), { status: 503 });
+      exec = { avgPx: null, midBefore: n.dexMid ?? null, impactBps: null, amountOut: null, error: "quote reverted" };
+    }
+  }
+  const xg = hasPool ? executableGap(n) : null;
+  const corp = corporateOf(n);
+  const ses = sessionBadge(snap);
+  return evaluateGuard({
+    symbol: n.symbol, token: n.token ?? null, side: a.side, sizeUsd: a.sizeUsd, hasPool, pool: n.pool ?? null, feeBps: n.poolMeta ? n.poolMeta.feePips / 100 : null,
+    fair: n.fair?.price ?? null, fairSource: n.fair?.source ?? null, fairFlags: n.fair?.flags ?? [], fairLabel: n.fair?.label ?? null,
+    snapAgeSec: snap.tsMs ? (Date.now() - snap.tsMs) / 1000 : null,
+    session: { phase: ses.phase, label: ses.label, marketOpen: ses.marketOpen }, perpSpreadBps: n.hl?.bookSpreadBps ?? null,
+    exec, thinPool: !!xg?.thinPool, thinReason: xg?.thinReason ?? null,
+    checks: tradeChecks(badgesOf(n), { paused: !!n.paused }), paused: !!n.paused,
+    dividendPendingBps: corp?.pendingNow ? (corp.pendingBps ?? null) : null,
+    expectedPrice: a.expectedPrice, maxSlippageBps: a.maxSlippageBps, okBps: a.okBps, warnBps: a.warnBps,
+    timestamp: snap.ts ?? new Date(snap.tsMs).toISOString(),
+  });
+}
 const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
 
 http.createServer(async (req, res) => {
@@ -288,7 +327,26 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
-  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)", "/api/check/{symbol} (free tier, 2/min, then 402)", "/api/afterhours (free)"] : ["/api/fair", "/api/fair/{symbol}", "/api/check/{symbol}", "/api/afterhours"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)", "/api/check/{symbol} (free tier, 2/min, then 402)", "/api/guard (free tier, 10/min, then 402)", "/api/afterhours (free)"] : ["/api/fair", "/api/fair/{symbol}", "/api/check/{symbol}", "/api/guard", "/api/afterhours"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  const guardPaid = url.pathname === "/api/x402/guard" || url.pathname === "/api/x402/guard/";
+  if (guardPaid || url.pathname === "/api/guard") {
+    if (guardPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
+    const resourceUrl = origin(req) + (guardPaid ? url.pathname : "/api/x402/guard");
+    const g = await gate(X402, req.headers, resourceUrl, guardPaid || over("guard:" + ip, 10));
+    if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
+    // validated after the gate so an unpaid discovery probe gets the 402; a paid call with bad input is never settled
+    const a = parseGuardArgs((k) => url.searchParams.get(k));
+    if (a.error) return sendX(res, 400, JSON.stringify({ error: a.error, hint: "/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000" }));
+    let body: any;
+    try { body = await runGuard(a); } catch (e: any) { return sendX(res, e?.status ?? 400, JSON.stringify({ error: String(e?.message ?? e).slice(0, 200), payments: paymentInfo(X402) })); }
+    if (g.kind === "paid") {
+      const st = await g.settle();
+      if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      try { treasury?.noteSettled(st.response, Number(X402_ROUTE_AMOUNT.guard) / 1e6); } catch { }
+      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+    }
+    return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
+  }
   const checkPaid = url.pathname === "/api/x402/check" || url.pathname.startsWith("/api/x402/check/");
   const checkFree = url.pathname === "/api/check" || url.pathname.startsWith("/api/check/");
   if (checkPaid || checkFree) {
@@ -368,6 +426,7 @@ http.createServer(async (req, res) => {
     const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, ext: {
       quote: async (a: any) => { const u = new URL(o + "/api/swap/quote"); u.searchParams.set("symbol", a.symbol); u.searchParams.set("side", a.side === "sell" ? "sell" : "buy"); u.searchParams.set("amount", String(a.amount)); const q = (await swapQuote(u)).body; return { symbol: q.symbol, side: q.side, fair: q.fair, avgPx: q.quote.avgPx, amountOut: q.quote.amountOutHuman, net: q.net, session: q.session, checks: q.checks, swapUrl: `${o}/swap?symbol=${encodeURIComponent(q.symbol)}&side=${q.side}&amount=${encodeURIComponent(String(a.amount))}` }; },
       checks: (n: any) => tradeChecks(badgesOf(n), { paused: !!n.paused }),
+      guard: async (args: any) => { const a = parseGuardArgs((k) => args?.[k]); if (a.error) throw new Error(a.error); return runGuard(a); },
       session: () => sessionBadge(current().snap),
       afterHours: (days: number) => { const { snap } = current(); const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows])); const ps: any = paper.summary(); const b = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days }); return { ...b, fills: { ...b.fills, rows: b.fills.rows.slice(0, 10) }, now: b.now.slice(0, 10), pools: b.pools.slice(0, 10) }; },
       proof: (tx?: string) => { const all: any[] = fills ? fills.board(1000).fills : []; const rows = all.filter((f) => !tx || f.tx.toLowerCase() === tx.toLowerCase()).slice(0, 10).map((f) => ({ ...proofOf(f), url: `${o}/proof?tx=${f.tx}`, card: `${o}/api/proof/card.png?tx=${f.tx}` })); return { count: rows.length, rows }; },
@@ -457,7 +516,7 @@ http.createServer(async (req, res) => {
     // onchain inflow scan at most once a minute (incremental, cached in PERSIST_DIR/treasury); answers within ~4 s either way
     if (process.env.TREASURY_SCAN !== "0" && Date.now() - treasury.lastInflowSync > 60_000) await Promise.race([treasury.syncInflows(), new Promise((r) => setTimeout(r, 4000))]);
     const o = origin(req);
-    const prices = [{ route: "/api/x402/fair", atomic: String(paidRoute(o + "/api/x402/fair", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/fair/{symbol}", atomic: String(paidRoute(o + "/api/x402/fair/NVDAc", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/check/{symbol}", atomic: X402_ROUTE_AMOUNT.check }, { route: "/api/x402/snapshot", atomic: X402_ROUTE_AMOUNT.snapshot }, { route: "/api/x402/afterhours", atomic: X402_ROUTE_AMOUNT.afterhours }];
+    const prices = [{ route: "/api/x402/fair", atomic: String(paidRoute(o + "/api/x402/fair", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/fair/{symbol}", atomic: String(paidRoute(o + "/api/x402/fair/NVDAc", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/check/{symbol}", atomic: X402_ROUTE_AMOUNT.check }, { route: "/api/x402/snapshot", atomic: X402_ROUTE_AMOUNT.snapshot }, { route: "/api/x402/afterhours", atomic: X402_ROUTE_AMOUNT.afterhours }, { route: "/api/x402/guard", atomic: X402_ROUTE_AMOUNT.guard }];
     return sendX(res, 200, JSON.stringify({ enabled: true, ...paidCalls(treasury.st.inflows, { payTo: treasury.payTo, origin: o, prices, scannedThroughBlock: treasury.st.cursor, error: treasury.lastErr, syncedAt: treasury.lastInflowSync || null }) }), { "Cache-Control": "public, max-age=30" });
   }
   if (url.pathname === "/api/treasury") {

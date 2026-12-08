@@ -48,6 +48,10 @@ costs and PnL, win rate) and `edges.rows[]`, the net edge of every stock right n
 Every stock at once, to find the cheapest: `curl -s https://navigator-stocks.up.railway.app/api/fair` and sort
 `stocks[]` by `gapBps` ascending.
 
+## Swap guard: one call before a swap
+
+`GET /api/guard?token=NVDAc&side=buy&sizeUsd=1000` (free, 10/min per IP; paid twin `GET /api/x402/guard`, $0.002 USDC; MCP tool `check_swap`) answers `verdict` ok / warn / block with `reasons[]` ({code, level, text}), `fairValue`, `executable` (avgPx and `costVsFairBps` at that size, + = worse than fair), `pool`, `session` and `suggestedLimitPrice`. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill; thin pools, US market closed (fair from the 24/7 perp, official NAV held), perp feed issues, pending dividends and fair-value-only tokens add warn reasons. Override with `okBps`, `warnBps`; pass `expectedPrice` and/or `maxSlippageBps` to check against your own price. It is a price-quality check: report the verdict and reasons, never as a recommendation to trade.
+
 ## Before you recommend a trade
 
 Check these fields in `/api/fair/{symbol}`:

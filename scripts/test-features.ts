@@ -26,6 +26,7 @@ import { COVERAGE } from "../src/api/coverage.js";
 import { loadConfig } from "../src/config.js";
 import { paidCalls, isTeamWallet, TEAM_WALLET_HASHES } from "../src/treasury/paid-calls.js";
 import { createHash } from "node:crypto";
+import { evaluateGuard, guardThresholds, parseGuardArgs, GUARD_DEFAULTS, type GuardInput } from "../src/api/guard.js";
 
 let fails = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) fails++; };
 const PAY = "0x000000000000000000000000000000000000dEaD";
@@ -236,10 +237,10 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   const o = "https://navigator-stocks.up.railway.app";
   const doc: any = openapiDoc(dc, o);
   const paid = Object.entries<any>(doc.paths).filter(([, v]) => v.get?.["x-payment-info"]);
-  ok(doc.openapi.startsWith("3.") && doc.info.title && doc.info["x-guidance"] && doc.info.version && paid.length === 5, "openapi: required top-level fields and 5 paid operations");
+  ok(doc.openapi.startsWith("3.") && doc.info.title && doc.info["x-guidance"] && doc.info.version && paid.length === 6, "openapi: required top-level fields and 6 paid operations");
   ok(paid.every(([, v]) => v.get.responses["402"] && v.get["x-payment-info"].protocols?.[0]?.x402 && v.get["x-payment-info"].price.mode === "fixed" && v.get.responses["200"]), "openapi: every paid operation has x-payment-info (x402, fixed price), a 200 schema and a 402 response");
   const man: any = x402Manifest(dc, o);
-  ok(man.resources.length === 5 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
+  ok(man.resources.length === 6 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
   ok(paid.every(([p, v]) => { const m = man.resources.find((r: any) => r.resource.replace(o, "") === p); return m && Number(v.get["x-payment-info"].price.amount) * 1e6 === Number(m.accepts[0].amount); }), "openapi prices equal manifest prices");
   ok(JSON.stringify(doc).indexOf("PRIVATE") < 0 && /\$0\.005 per call/.test(llmsTxt(dc, o)), "llms.txt lists prices");
 ok(paid.every(([p]) => !p.includes("{")), "openapi: paid paths are concrete URLs (no {symbol} template for x402scan to register literally)");
@@ -322,5 +323,44 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(pc.recent.find((r: any) => r.tx === tx(2))!.route === "/api/x402/fair or /api/x402/fair/{symbol}" && pc.recent.find((r: any) => r.tx === tx(3))!.route === "/api/x402/snapshot", "paid calls: route inferred from the exact price");
   ok(pc.firstCall.curl === "curl -i https://x/api/x402/fair/NVDAc" && pc.firstCall.fetch.includes("@x402/fetch") && pc.firstCall.fetch.includes("process.env.PAYER_KEY") && pc.mcp === "https://x/mcp", "paid calls: first-call snippets (402 curl, @x402/fetch with the key from env) and MCP link");
   ok(!JSON.stringify(pc).includes(TEAM2.toLowerCase()) && !JSON.stringify(pc).includes(TEAM.toLowerCase()), "paid calls: full payer addresses never appear in the payload");
+}
+// ---- swap guard
+{
+  const base: GuardInput = { symbol: "NVDAc", token: "0xabc", side: "buy", sizeUsd: 1000, hasPool: true, pool: "0xpool", feeBps: 2.8, fair: 100, fairSource: "HL_MID", fairFlags: [], snapAgeSec: 20, session: { phase: "open", label: "US market open", marketOpen: true }, perpSpreadBps: 1, exec: { avgPx: 100.05, midBefore: 100, impactBps: 5, amountOut: 9.99 }, thinPool: false, checks: { verdict: "ok", blockReason: null }, paused: false };
+  const g = (o: Partial<GuardInput>) => evaluateGuard({ ...base, ...o });
+  ok(GUARD_DEFAULTS.okBps === 50 && GUARD_DEFAULTS.warnBps === 150, "guard: default thresholds ok<=50, warn<=150");
+  ok(g({}).verdict === "ok" && g({}).executable?.costVsFairBps === 5, "guard: liquid pool 5 bps worse than fair => ok");
+  ok(g({ exec: { avgPx: 101, midBefore: 100, impactBps: 60, amountOut: 9.9 } }).verdict === "warn", "guard: 100 bps worse => warn");
+  ok(g({ exec: { avgPx: 109, midBefore: 100, impactBps: 900, amountOut: 9.2 } }).verdict === "block", "guard: 900 bps worse => block");
+  ok(g({ side: "sell", exec: { avgPx: 99.8, midBefore: 100, impactBps: 20, amountOut: 998 } }).executable?.costVsFairBps === 20, "guard: sell below fair counts as worse (+bps)");
+  ok(g({ side: "sell", exec: { avgPx: 100.3, midBefore: 100, impactBps: 2, amountOut: 1003 } }).executable?.costVsFairBps === -30, "guard: sell above fair counts as better (-bps)");
+  const thin = g({ side: "sell", thinPool: true, thinReason: "the $1k buy side moves the price 884 bps", exec: { avgPx: 99.85, midBefore: 108, impactBps: 30, amountOut: 1 } });
+  ok(thin.verdict === "warn" && thin.reasons.some((r) => r.code === "THIN_POOL"), "guard: thin pool with an ok price => warn with a thin-pool reason");
+  ok(g({ exec: { avgPx: null, midBefore: 100, impactBps: null, amountOut: null, error: "quote reverted" } }).verdict === "block", "guard: pool cannot fill => block");
+  ok(g({ exec: { avgPx: 150, midBefore: 100, impactBps: 6000, amountOut: 1 } }).reasons.some((r) => r.code === "CANNOT_FILL"), "guard: liquidity exhausted => CANNOT_FILL");
+  const fo = g({ hasPool: false, exec: null, pool: null });
+  ok(fo.verdict === "warn" && fo.executable === null && fo.reasons[0].code === "NO_POOL" && fo.suggestedLimitPrice === 100.5, "guard: fair-value-only token => warn, no executable, limit from fair");
+  ok(g({ fair: null }).verdict === "block", "guard: no fair value => block");
+  ok(g({ snapAgeSec: 600 }).reasons.some((r) => r.code === "FEED_STALE" && r.level === "block"), "guard: stale fair-value feed => block");
+  const cl = g({ session: { phase: "closed", label: "US markets closed", marketOpen: false }, fairFlags: ["NAV_HELD"] });
+  ok(cl.verdict === "warn" && cl.reasons.some((r) => r.code === "MARKET_CLOSED" && /stale reference/.test(r.text)), "guard: market closed => warn with a stale-reference note");
+  ok(g({ session: { phase: "off-hours", label: "US off-hours", marketOpen: false } }).verdict === "ok", "guard: off-hours alone is info only");
+  ok(g({ fairFlags: ["HL_MISSING"] }).reasons.some((r) => r.code === "PERP_FEED_STALE"), "guard: perp feed missing flagged");
+  ok(g({ paused: true }).verdict === "block" && g({ checks: { verdict: "block", blockReason: "Look-alike token" } }).verdict === "block", "guard: paused or failed token check => block");
+  ok(g({ okBps: 2 }).verdict === "warn" && g({ exec: { avgPx: 101, midBefore: 100, impactBps: 60, amountOut: 9.9 }, okBps: 120 }).verdict === "ok", "guard: okBps override");
+  ok(g({ exec: { avgPx: 101, midBefore: 100, impactBps: 60, amountOut: 9.9 }, warnBps: 80 }).verdict === "block", "guard: warnBps override");
+  ok(guardThresholds({ maxSlippageBps: 20 }).okBps === 20 && guardThresholds({ maxSlippageBps: 20, expectedPrice: 99 }).okBps === 50, "guard: maxSlippageBps replaces the ok band only without an expected price");
+  const ex = g({ expectedPrice: 99.5, maxSlippageBps: 20 });
+  ok(ex.verdict === "warn" && ex.reasons.some((r) => r.code === "PRICE_VS_EXPECTED") && ex.suggestedLimitPrice === 99.699, "guard: expected price beyond tolerance => warn, limit from expected");
+  ok(g({}).suggestedLimitPrice === 100.5 && g({ side: "sell", exec: { avgPx: 99.9, midBefore: 100, impactBps: 10, amountOut: 999 } }).suggestedLimitPrice === 99.5, "guard: suggested limit = fair +/- ok band");
+  ok(!/opportunit|buy now|should buy|should sell/i.test(JSON.stringify([g({}), thin, fo, cl])) && /not investment advice/i.test(g({}).disclaimer), "guard: price-quality wording, no advice language");
+  const pa = parseGuardArgs((k) => ({ token: "$NVDA", side: "sell", sizeUsd: "250" } as any)[k]);
+  ok(pa.error === null && pa.token === "$NVDA" && pa.side === "sell" && pa.sizeUsd === 250, "guard: args parse ($TICKER, side, size)");
+  ok(parseGuardArgs(() => null).error !== null && parseGuardArgs((k) => (k === "token" ? "NVDAc" : k === "sizeUsd" ? "500000" : null)).error !== null && parseGuardArgs((k) => (k === "token" ? "NVDAc" : k === "okBps" ? "-1" : null)).error !== null, "guard: rejects missing token, oversize, negative thresholds");
+  ok(paidRoute("https://x/api/x402/guard")?.amount === "2000" && paidRoute("https://x/api/x402/check/NVDAc")?.amount === "5000" && paidRoute("https://x/api/x402/snapshot")?.amount === "10000", "guard: paid route $0.002, existing prices unchanged");
+  const bz: any = bazaarExtensions("https://x/api/x402/guard");
+  ok(bz.bazaar?.schema?.properties?.input?.properties?.queryParams?.properties?.token && bz.bazaar.info.output.example.verdict, "guard: bazaar input schema + example");
+  ok(blockedRegionPaidAction("/api/x402/guard", true, true) === "block" && blockedRegionPaidAction("/api/x402/guard", false, true) === "challenge", "guard: US geo rule like other paid routes");
+  ok(TOOLS.some((t: any) => t.name === "check_swap" && t.inputSchema.required.includes("token")), "guard: MCP check_swap tool listed");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);
