@@ -24,7 +24,8 @@ import { marketSnapshot } from "../src/api/snapshot.js";
 import { TOOLS } from "../src/api/mcp.js";
 import { COVERAGE } from "../src/api/coverage.js";
 import { loadConfig } from "../src/config.js";
-import { paidCalls, isTeamWallet } from "../src/treasury/paid-calls.js";
+import { paidCalls, isTeamWallet, TEAM_WALLET_HASHES } from "../src/treasury/paid-calls.js";
+import { createHash } from "node:crypto";
 
 let fails = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) fails++; };
 const PAY = "0x000000000000000000000000000000000000dEaD";
@@ -299,7 +300,7 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
 }
 // ---------- paid calls: onchain x402 payments, team tests excluded ----------
 {
-  const TEAM = "0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74", TEAM2 = "0xa91d934f5eA8043792bf68B05d06bD065E72c160", OUT = "0x1111111111111111111111111111111111111111", OUT2 = "0x2222222222222222222222222222222222222222";
+  const TEAM = "0x00000000000000000000000000000000000Aa001", TEAM2 = "0x00000000000000000000000000000000000Bb002", OUT = "0x1111111111111111111111111111111111111111", OUT2 = "0x2222222222222222222222222222222222222222";
   const tx = (i: number) => "0x" + String(i).padStart(64, "0");
   const inflows = [
     { tx: tx(1), block: 10, ts: 1765000000, from: TEAM, usd: 0.005, x402: true, auth: true },
@@ -310,8 +311,10 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
     { tx: tx(6), block: 15, ts: 1765000500, from: TEAM2.toLowerCase(), usd: 0.001, x402: false, auth: true },
   ];
   const prices = [{ route: "/api/x402/fair", atomic: "1000" }, { route: "/api/x402/fair/{symbol}", atomic: "1000" }, { route: "/api/x402/check/{symbol}", atomic: "5000" }, { route: "/api/x402/snapshot", atomic: "10000" }, { route: "/api/x402/afterhours", atomic: "5000" }];
-  const pc = paidCalls(inflows as any, { payTo: PAY, origin: "https://x", prices, scannedThroughBlock: 15 });
-  ok(isTeamWallet(TEAM) && isTeamWallet(TEAM2.toUpperCase().replace("0X", "0x")) && !isTeamWallet(OUT), "paid calls: both team wallets recognised (case-insensitive), others not");
+  const sha = (a: string) => createHash("sha256").update(a.toLowerCase()).digest("hex");
+  const hashes = new Set([sha(TEAM), sha(TEAM2)]);
+  const pc = paidCalls(inflows as any, { payTo: PAY, origin: "https://x", prices, scannedThroughBlock: 15, teamHashes: hashes });
+  ok(isTeamWallet(TEAM, hashes) && isTeamWallet(TEAM2.toUpperCase().replace("0X", "0x"), hashes) && !isTeamWallet(OUT, hashes) && TEAM_WALLET_HASHES.size === 2 && [...TEAM_WALLET_HASHES].every((h) => /^[0-9a-f]{64}$/.test(h)), "paid calls: team wallets matched by sha256 (case-insensitive), others not; 2 real team hashes configured");
   ok(pc.all.calls === 4 && pc.outside.calls === 2 && pc.outside.payers === 1 && Math.abs(pc.outside.usdc - 0.011) < 1e-9, "paid calls: outside totals exclude team tests and non-x402 inflows");
   ok(pc.teamTest.calls === 2 && Math.abs(pc.teamTest.usdc - 0.006) < 1e-9 && pc.teamTest.wallets.every((w: string) => w.includes("…")), "paid calls: team tests counted separately, wallets shortened");
   ok(pc.otherInflows.count === 2 && pc.otherInflows.usdc === 25.003, "paid calls: plain transfers and off-price authorizations are other inflows, not paid calls");
