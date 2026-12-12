@@ -52,6 +52,8 @@ Every stock at once, to find the cheapest: `curl -s https://navigator-stocks.up.
 
 `GET /api/guard?token=NVDAc&side=buy&sizeUsd=1000` (free, 10/min per IP; paid twin `GET /api/x402/guard`, $0.002 USDC; MCP tool `check_swap`) answers `verdict` ok / warn / block with `reasons[]` ({code, level, text}), `fairValue`, `executable` (avgPx and `costVsFairBps` at that size, + = worse than fair), `pool`, `session` and `suggestedLimitPrice`. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill; thin pools, US market closed (fair from the 24/7 perp, official NAV held), perp feed issues, pending dividends and fair-value-only tokens add warn reasons. Override with `okBps`, `warnBps`; pass `expectedPrice` and/or `maxSlippageBps` to check against your own price. `proofOfStock` carries Proof of Stock's issuer-list / look-alike answer (listed, not_listed, look_alike or unknown) and, for buys, its pre-buy allow / deny / unknown at that size: report unknown as unknown, never as verified. It is a price-quality check: report the verdict and reasons, never as a recommendation to trade.
 
+Batch: `GET /api/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500&sizeUsd=1000` (free, 2/min per IP; paid twin `GET /api/x402/guard/batch`, $0.01 USDC; MCP tool `check_swaps`) checks up to 10 swaps (items `TOKEN[:buy|sell][:usd]`) in one call and returns `counts` {ok, warn, block, error} plus one guard result per item. Proof of Stock's issuer check is included per item; its per-swap pre-buy check is not (use the single guard for that).
+
 ## Before you recommend a trade
 
 Check these fields in `/api/fair/{symbol}`:

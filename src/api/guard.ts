@@ -78,10 +78,11 @@ export function evaluateGuard(i: GuardInput) {
   const pg = i.pos ?? null;
   if (pg) {
     const ic = pg.issuerCheck;
-    if (ic.status === "look_alike") add("POS_LOOK_ALIKE", "block", `Proof of Stock: ${ic.detail}.`);
-    else if (ic.status === "not_listed") add("POS_NOT_LISTED", "block", `Proof of Stock: this address is ${ic.detail}.`);
-    else if (ic.status === "listed") add("POS_LISTED", "info", `Proof of Stock: this address is ${ic.detail}.`);
-    else add("POS_UNKNOWN", "info", `Proof of Stock issuer check: unknown (${ic.detail ?? "could not be read"}). Not verified.`);
+    const cov = ic.coverage ? ` Coverage note from Proof of Stock: ${ic.coverage}` : "";
+    if (ic.status === "look_alike") add("POS_LOOK_ALIKE", "block", `Proof of Stock look-alike warning: ${ic.detail}.${cov}`);
+    else if (ic.status === "not_listed") add("POS_NOT_LISTED", "block", `${ic.detail}.${cov}`);
+    else if (ic.status === "listed") add("POS_LISTED", "info", `Proof of Stock: this address is ${ic.detail}.${cov}`);
+    else add("POS_UNKNOWN", "info", `Proof of Stock issuer check: unknown (${ic.detail ?? "could not be read"}). Not verified.${cov}`);
     const pb = pg.preBuy;
     if (pb?.decision === "deny") add("POS_PREBUY_DENY", "warn", `Proof of Stock pre-buy check: deny${pb.failed.length ? ` (failed: ${pb.failed.join(", ")})` : ""}.`);
     else if (pb?.decision === "allow") add("POS_PREBUY_ALLOW", "info", `Proof of Stock pre-buy check at this size: allow${pb.allowBasis === "partly_unverified" ? " (some rules rest on data the issuer does not publish)" : ""}.`);
@@ -161,4 +162,31 @@ export function parseGuardArgs(get: (k: string) => string | number | null | unde
   else if (sizeUsd > GUARD_DEFAULTS.maxSizeUsd) error = `sizeUsd above $${GUARD_DEFAULTS.maxSizeUsd.toLocaleString("en-US")} is not supported`;
   else for (const k of ["expectedPrice", "maxSlippageBps", "okBps", "warnBps"] as const) { const v = out[k]; if (v != null && !(Number.isFinite(v) && v >= 0)) { error = `${k} must be a non-negative number`; break; } }
   return { ...out, error };
+}
+
+/** Batch guard: up to GUARD_BATCH_MAX items "TOKEN[:buy|sell][:usd]" in `tokens` (comma-separated); side / sizeUsd are defaults. */
+export const GUARD_BATCH_MAX = 10;
+export function parseGuardBatch(get: (k: string) => string | number | null | undefined) {
+  const base = parseGuardArgs((k) => (k === "token" || k === "symbol" ? "x" : get(k)));
+  const raw = String(get("tokens") ?? get("token") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  let error: string | null = base.error;
+  if (!raw.length) error = "tokens is required: comma-separated, e.g. NVDAc,AAPLc:sell,TSLAc:buy:2500";
+  else if (raw.length > GUARD_BATCH_MAX) error = `at most ${GUARD_BATCH_MAX} tokens per batch call`;
+  const items = raw.slice(0, GUARD_BATCH_MAX).map((r) => {
+    const [token, a, b] = r.split(":").map((x) => x.trim());
+    let side = base.side, sizeUsd = base.sizeUsd, err: string | null = null;
+    for (const part of [a, b]) {
+      if (!part) continue;
+      if (/^(buy|sell)$/i.test(part)) side = part.toLowerCase() as "buy" | "sell";
+      else if (Number.isFinite(Number(part)) && Number(part) > 0 && Number(part) <= GUARD_DEFAULTS.maxSizeUsd) sizeUsd = Number(part);
+      else err = `bad item "${r.slice(0, 40)}": use TOKEN[:buy|sell][:usd], usd up to ${GUARD_DEFAULTS.maxSizeUsd}`;
+    }
+    return { ...base, token, side, sizeUsd, error: err };
+  });
+  return { items, error };
+}
+export function summarizeBatch(results: ({ verdict?: GuardVerdict; error?: string })[]) {
+  const counts = { ok: 0, warn: 0, block: 0, error: 0 };
+  for (const r of results) { if (r.verdict) counts[r.verdict]++; else counts.error++; }
+  return counts;
 }

@@ -20,12 +20,13 @@ import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, leg
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
 import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
+import { badgeOpts, badgeSvg, embedHtml } from "../api/badge.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
 import { executableGap } from "../api/executable.js";
 import { pos as posClient } from "../partners/pos-gate.js";
 import { clientIpFrom, countryFrom } from "../api/geo.js";
-import { evaluateGuard, parseGuardArgs, type GuardExec } from "../api/guard.js";
+import { evaluateGuard, parseGuardArgs, parseGuardBatch, summarizeBatch, GUARD_BATCH_MAX, type GuardExec } from "../api/guard.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
 import { llmsTxt, openapiDoc, x402Manifest } from "../api/discovery.js";
@@ -193,14 +194,14 @@ async function swapQuote(url: URL) {
   return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, net, session: closed, checks, swapsEnabled: !!SUFFIX } };
 }
 /** Swap guard: live exact quote at the requested USD size + fair value, data-quality flags and token checks -> ok / warn / block. */
-async function runGuard(a: ReturnType<typeof parseGuardArgs>) {
+async function runGuard(a: ReturnType<typeof parseGuardArgs>, opts: { preBuy?: boolean } = {}) {
   const { snap, source } = current();
   if (!snap || source.startsWith("bundled")) throw Object.assign(new Error("live fair value not ready yet; try again in a few seconds"), { status: 503 });
   const n = findName(snap, a.token);
   if (!n) throw Object.assign(new Error(`unknown token ${String(a.token ?? "").slice(0, 42)}; see /api/fair for the covered list`), { status: 400 });
   const hasPool = !n.fairOnly && !!n.pool && !!n.poolMeta;
   let exec: GuardExec | null = null;
-  const posP = posClient.gate(n.token ?? null, a.side, a.sizeUsd); // runs alongside the quote; never throws, 4 s timeout, cached
+  const posP = posClient.gate(n.token ?? null, a.side, a.sizeUsd, opts); // runs alongside the quote; never throws, 4 s timeout, cached
   if (hasPool) {
     const sn: SwapName = { symbol: n.symbol, pool: n.pool, token: n.token, tickSpacing: n.poolMeta.tickSpacing, tokenDecimals: n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0, paused: n.paused };
     const { decIn } = legs(cfg, sn, a.side);
@@ -231,6 +232,18 @@ async function runGuard(a: ReturnType<typeof parseGuardArgs>) {
     expectedPrice: a.expectedPrice, maxSlippageBps: a.maxSlippageBps, okBps: a.okBps, warnBps: a.warnBps,
     timestamp: snap.ts ?? new Date(snap.tsMs).toISOString(), pos: posRes,
   });
+}
+/** Batch guard: one result per item, at most 4 quotes in flight; Proof of Stock issuer checks in one batched call, no per-item pre-buy calls. */
+async function runGuardBatch(items: ReturnType<typeof parseGuardBatch>["items"]) {
+  const snap = current().snap;
+  await posClient.prefetchIssuers(items.map((it) => (snap ? findName(snap, it.token)?.token : null)));
+  const results: any[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; const it = items[i];
+    if (it.error) { results[i] = { token: it.token, error: it.error }; continue; }
+    try { results[i] = await runGuard(it, { preBuy: false }); } catch (e: any) { results[i] = { token: it.token, error: String(e?.message ?? e).slice(0, 160) }; } } };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return { count: results.length, counts: summarizeBatch(results), results, maxItems: GUARD_BATCH_MAX, note: "Same checks as the single swap guard, per item. Proof of Stock issuer / look-alike checks are included; its per-swap pre-buy check is not (call the single guard for that).", disclaimer: "Price-quality check only: compares executable prices with fair value. Not investment advice.", timestamp: new Date().toISOString() };
 }
 const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
 
@@ -323,7 +336,26 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
-  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)", "/api/check/{symbol} (free tier, 2/min, then 402)", "/api/guard (free tier, 10/min, then 402)", "/api/afterhours (free)"] : ["/api/fair", "/api/fair/{symbol}", "/api/check/{symbol}", "/api/guard", "/api/afterhours"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard", "/api/x402/guard/batch", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)", "/api/check/{symbol} (free tier, 2/min, then 402)", "/api/guard (free tier, 10/min, then 402)", "/api/guard/batch (free tier, 2/min, then 402)", "/api/afterhours (free)"] : ["/api/fair", "/api/fair/{symbol}", "/api/check/{symbol}", "/api/guard", "/api/afterhours"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  const batchPaid = url.pathname === "/api/x402/guard/batch";
+  if (batchPaid || url.pathname === "/api/guard/batch") {
+    if (batchPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
+    const resourceUrl = origin(req) + "/api/x402/guard/batch";
+    const g = await gate(X402, req.headers, resourceUrl, batchPaid || over("guardb:" + ip, 2));
+    if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
+    // validated after the gate so an unpaid discovery probe gets the 402; a paid call with bad input is never settled
+    const b = parseGuardBatch((k) => url.searchParams.get(k));
+    if (b.error) return sendX(res, 400, JSON.stringify({ error: b.error, hint: "/api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500&sizeUsd=1000" }));
+    if (!liveSnap()) return sendX(res, 503, JSON.stringify({ error: "live fair value not ready yet; try again in a few seconds" }));
+    const body = await runGuardBatch(b.items);
+    if (g.kind === "paid") {
+      const st = await g.settle();
+      if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      try { treasury?.noteSettled(st.response, Number(X402_ROUTE_AMOUNT.guardBatch) / 1e6); } catch { }
+      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+    }
+    return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
+  }
   const guardPaid = url.pathname === "/api/x402/guard" || url.pathname === "/api/x402/guard/";
   if (guardPaid || url.pathname === "/api/guard") {
     if (guardPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
@@ -422,6 +454,7 @@ http.createServer(async (req, res) => {
     const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, ext: {
       quote: async (a: any) => { const u = new URL(o + "/api/swap/quote"); u.searchParams.set("symbol", a.symbol); u.searchParams.set("side", a.side === "sell" ? "sell" : "buy"); u.searchParams.set("amount", String(a.amount)); const q = (await swapQuote(u)).body; return { symbol: q.symbol, side: q.side, fair: q.fair, avgPx: q.quote.avgPx, amountOut: q.quote.amountOutHuman, net: q.net, session: q.session, checks: q.checks, swapUrl: `${o}/swap?symbol=${encodeURIComponent(q.symbol)}&side=${q.side}&amount=${encodeURIComponent(String(a.amount))}` }; },
       checks: (n: any) => tradeChecks(badgesOf(n), { paused: !!n.paused }),
+      guardBatch: async (args: any) => { const b = parseGuardBatch((k) => (k === "tokens" && Array.isArray(args?.tokens) ? args.tokens.join(",") : args?.[k])); if (b.error) throw new Error(b.error); return runGuardBatch(b.items); },
       guard: async (args: any) => { const a = parseGuardArgs((k) => args?.[k]); if (a.error) throw new Error(a.error); return runGuard(a); },
       session: () => sessionBadge(current().snap),
       afterHours: (days: number) => { const { snap } = current(); const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows])); const ps: any = paper.summary(); const b = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days }); return { ...b, fills: { ...b.fills, rows: b.fills.rows.slice(0, 10) }, now: b.now.slice(0, 10), pools: b.pools.slice(0, 10) }; },
@@ -512,7 +545,7 @@ http.createServer(async (req, res) => {
     // onchain inflow scan at most once a minute (incremental, cached in PERSIST_DIR/treasury); answers within ~4 s either way
     if (process.env.TREASURY_SCAN !== "0" && Date.now() - treasury.lastInflowSync > 60_000) await Promise.race([treasury.syncInflows(), new Promise((r) => setTimeout(r, 4000))]);
     const o = origin(req);
-    const prices = [{ route: "/api/x402/fair", atomic: String(paidRoute(o + "/api/x402/fair", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/fair/{symbol}", atomic: String(paidRoute(o + "/api/x402/fair/NVDAc", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/check/{symbol}", atomic: X402_ROUTE_AMOUNT.check }, { route: "/api/x402/snapshot", atomic: X402_ROUTE_AMOUNT.snapshot }, { route: "/api/x402/afterhours", atomic: X402_ROUTE_AMOUNT.afterhours }, { route: "/api/x402/guard", atomic: X402_ROUTE_AMOUNT.guard }];
+    const prices = [{ route: "/api/x402/fair", atomic: String(paidRoute(o + "/api/x402/fair", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/fair/{symbol}", atomic: String(paidRoute(o + "/api/x402/fair/NVDAc", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/check/{symbol}", atomic: X402_ROUTE_AMOUNT.check }, { route: "/api/x402/snapshot", atomic: X402_ROUTE_AMOUNT.snapshot }, { route: "/api/x402/afterhours", atomic: X402_ROUTE_AMOUNT.afterhours }, { route: "/api/x402/guard", atomic: X402_ROUTE_AMOUNT.guard }, { route: "/api/x402/guard/batch", atomic: X402_ROUTE_AMOUNT.guardBatch }];
     return sendX(res, 200, JSON.stringify({ enabled: true, ...paidCalls(treasury.st.inflows, { payTo: treasury.payTo, origin: o, prices, scannedThroughBlock: treasury.st.cursor, error: treasury.lastErr, syncedAt: treasury.lastInflowSync || null }) }), { "Cache-Control": "public, max-age=30" });
   }
   if (url.pathname === "/api/treasury") {
@@ -541,6 +574,16 @@ http.createServer(async (req, res) => {
     const sym = url.searchParams.get("symbol");
     res.writeHead(301, { Location: "/" + (sym ? "?token=" + encodeURIComponent(sym) : "") + (RETIRED[rp] ?? ""), "Cache-Control": "public, max-age=3600" });
     return void res.end();
+  }
+  const bm = url.pathname.match(/^\/(badge|embed)\/([A-Za-z0-9._-]{1,48}?)(\.svg)?$/);
+  if (bm && (bm[1] === "embed" || bm[3]) && !(bm[1] === "embed" && bm[3])) {
+    if (over("badge:" + ip, 120)) return sendX(res, 429, JSON.stringify({ error: "too many requests" }));
+    const snap = current().snap, n = snap ? findName(snap, bm[2]) : null;
+    const row = n ? gapRow(n, origin(req)) : null, sym = n?.symbol ?? bm[2];
+    const o = { ...badgeOpts((k) => url.searchParams.get(k)), live: !!liveSnap() };
+    const hdr = { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" };
+    if (bm[1] === "badge") { res.writeHead(n ? 200 : 404, { ...hdr, "Content-Type": "image/svg+xml; charset=utf-8" }); return void res.end(badgeSvg(sym, row, o)); }
+    res.writeHead(n ? 200 : 404, { ...hdr, "Content-Type": "text/html; charset=utf-8" }); return void res.end(embedHtml(sym, row, o, origin(req)));
   }
   if (url.pathname === "/favicon.ico" || url.pathname === "/favicon.svg") { res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" }); return void res.end(fs.readFileSync(path.join(PUB, "favicon.svg"))); }
   const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html" };

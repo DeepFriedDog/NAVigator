@@ -15,24 +15,40 @@ export const BUY_CALLS_PER_MIN = 3;
 
 export type PosStatus = "listed" | "not_listed" | "look_alike" | "unknown";
 export type PosDecision = "allow" | "deny" | "unknown";
-export interface PosIssuer { status: PosStatus; issuer: string | null; symbol: string | null; detail: string | null; passport: string | null; checkedAt: string | null; validUntil: string | null }
+export interface PosIssuer { status: PosStatus; issuer: string | null; symbol: string | null; detail: string | null; coverage: string | null; passport: string | null; checkedAt: string | null; validUntil: string | null }
 export interface PosBuy { decision: PosDecision; failed: string[]; unchecked: string[]; summary: string | null; allowBasis: string | null; validUntil: string | null }
 export interface PosGate { source: "proofofstock.com"; issuerCheck: PosIssuer; preBuy: PosBuy | null; preBuyNote: string | null }
 
 const isAddr = (a: unknown): a is string => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
-const unknownIssuer = (detail: string): PosIssuer => ({ status: "unknown", issuer: null, symbol: null, detail, passport: null, checkedAt: null, validUntil: null });
+const unknownIssuer = (detail: string): PosIssuer => ({ status: "unknown", issuer: null, symbol: null, detail, coverage: null, passport: null, checkedAt: null, validUntil: null });
 
+/** Issuer lists Proof of Stock covers today; "not_listed" only means "not on these lists". */
+export const POS_LISTS = "Coinbase, Dinari, Robinhood, Ondo";
+export const POS_NOT_COVERED = `Not covered by Proof of Stock's issuer lists (${POS_LISTS})`;
+/** Pass through Proof of Stock's coverage note (coverage / coverage_note / coverageNote / note_coverage), as text, if present. */
+export function coverageOf(...objs: any[]): string | null {
+  for (const o of objs) {
+    if (!o || typeof o !== "object") continue;
+    for (const k of Object.keys(o)) {
+      if (!/^coverage(_?note)?$|^coverageNote$|_coverage$/i.test(k)) continue;
+      const v = o[k];
+      const t = typeof v === "string" ? v : Array.isArray(v) ? v.filter((x) => typeof x === "string").join(", ") : v && typeof v === "object" ? (typeof v.note === "string" ? v.note : JSON.stringify(v)) : null;
+      if (t && t.trim()) return t.trim().slice(0, 300);
+    }
+  }
+  return null;
+}
 /** Map a /verify batch answer (one address) to our status. Only an explicit boolean listed counts; anything else is unknown. */
 export function mapVerify(d: any, address: string): PosIssuer {
   const r = Array.isArray(d?.results) ? d.results.find((x: any) => String(x?.address ?? "").toLowerCase() === address.toLowerCase()) ?? d.results[0] : d;
   if (!r || typeof r !== "object" || typeof r.listed !== "boolean") return unknownIssuer("the answer did not say whether the token is listed");
-  const base = { issuer: r.issuer ?? null, symbol: r.symbol ?? null, passport: typeof r.passport === "string" ? r.passport : null, checkedAt: r.checked_at ?? null, validUntil: r.valid_until ?? null };
+  const base = { issuer: r.issuer ?? null, symbol: r.symbol ?? null, coverage: coverageOf(r, d), passport: typeof r.passport === "string" ? r.passport : null, checkedAt: r.checked_at ?? null, validUntil: r.valid_until ?? null };
   if (r.listed === true) return { ...base, status: "listed", detail: `on the ${r.issuer ?? "issuer"} list${r.symbol ? ` as ${r.symbol}` : ""}` };
   if (r.impostor && typeof r.impostor === "object") {
     const kinds = Array.isArray(r.impostor.kinds) ? r.impostor.kinds.join(", ") : null;
     return { ...base, status: "look_alike", detail: `Proof of Stock lists it as a look-alike${r.impostor.imitates_symbol ? ` of ${r.impostor.imitates_symbol}` : ""}${kinds ? ` (${kinds})` : ""}` };
   }
-  return { ...base, status: "not_listed", detail: "not in the issuer's registry (not a statement that it is fake)" };
+  return { ...base, status: "not_listed", detail: `${POS_NOT_COVERED}; tokens from other issuers land here too` };
 }
 
 /** Map a check_before_buy answer. decision must be exactly allow or deny, else unknown. */
@@ -89,11 +105,26 @@ export class PosClient {
     });
     return { v, note: null };
   }
-  /** Both checks in parallel; never throws. The pre-buy check applies to buys only. */
-  async gate(token: string | null | undefined, side: "buy" | "sell", sizeUsd: number): Promise<PosGate> {
+  /** Fill the issuer cache for many tokens with ONE /verify batch call (<= 50 addresses, ceil(n/10) units). Never throws. */
+  async prefetchIssuers(tokens: (string | null | undefined)[]): Promise<void> {
+    const now = this.now();
+    const need = [...new Set(tokens.filter(isAddr).map((t) => t.toLowerCase()))].filter((k) => { const c = this.verify.get(k); return !c || now - c.at >= c.ttl; }).slice(0, 50);
+    if (!need.length) return;
+    try {
+      const d = await this.get(`${BASE}/verify?chain=base&addresses=${need.join(",")}`);
+      for (const k of need) {
+        const r = Array.isArray(d?.results) ? d.results.find((x: any) => String(x?.address ?? "").toLowerCase() === k) : null;
+        const v = r ? mapVerify({ results: [r] }, k) : unknownIssuer("not in the batch answer");
+        this.verify.set(k, { at: this.now(), ttl: v.status === "unknown" ? VERIFY_FAIL_TTL_MS : VERIFY_TTL_MS, v });
+      }
+    } catch { /* single lookups (or unknown) follow */ }
+  }
+  /** Both checks in parallel; never throws. The pre-buy check applies to buys only, and only when asked for. */
+  async gate(token: string | null | undefined, side: "buy" | "sell", sizeUsd: number, opts: { preBuy?: boolean } = {}): Promise<PosGate> {
+    const wantBuy = opts.preBuy !== false;
     const [issuerCheck, buy] = await Promise.all([
       this.issuer(token ?? "").catch(() => unknownIssuer("Proof of Stock could not be read")),
-      side === "buy" ? this.preBuy(token ?? "", sizeUsd).catch(() => ({ v: null, note: "pre-buy check unavailable" })) : Promise.resolve({ v: null, note: "pre-buy check from Proof of Stock covers buys only" }),
+      !wantBuy ? Promise.resolve({ v: null, note: "pre-buy check is per swap: call the single-token guard for it" }) : side === "buy" ? this.preBuy(token ?? "", sizeUsd).catch(() => ({ v: null, note: "pre-buy check unavailable" })) : Promise.resolve({ v: null, note: "pre-buy check from Proof of Stock covers buys only" }),
     ]);
     return { source: "proofofstock.com", issuerCheck, preBuy: buy.v, preBuyNote: buy.note };
   }

@@ -82,6 +82,7 @@ table.ep code{word-break:normal;overflow-wrap:anywhere}
     </div>
     <div class="card"><div class="cap" style="margin-bottom:8px">MCP config (Streamable HTTP, free, read-only)</div><pre class="cfg" id="mcpcfg"></pre><button class="ghost copy" id="cp" type="button">Copy</button>
       <div class="cap" style="margin:16px 0 8px">Paid guard (answers 402 with x402 payment requirements)</div><pre class="cfg" id="curl"></pre>
+      <div class="cap" style="margin:16px 0 8px">Embed: live badge or card for any covered token</div><p style="margin:0 0 8px"><img id="badgeimg" alt="NAVigator badge" height="20" /></p><pre class="cfg" id="embed"></pre>
       <div class="links"><a class="pill" href="https://github.com/DeepFriedDog/NAVigator">GitHub</a><a class="pill" href="/openapi.json">OpenAPI</a><a class="pill" href="/llms.txt">llms.txt</a><a class="pill" href="/.well-known/x402">x402 manifest</a><a class="pill" href="/skill.md">Agent skill</a><a class="pill" href="/api/paid-calls">Paid calls (JSON)</a></div>
     </div>
   </div>
@@ -121,13 +122,13 @@ async function check() {
   } catch (e) { out.innerHTML = `<div class="banner warn">Could not reach the server.</div>`; }
   finally { $("chk").disabled = false; out.style.opacity = 1; }
 }
-const POSLBL = { listed: "Issuer-listed", not_listed: "Not on issuer list", look_alike: "Look-alike", unknown: "Unknown" };
+const POSLBL = { listed: "Issuer-listed", not_listed: "Not covered by issuer lists", look_alike: "Look-alike warning", unknown: "Unknown" };
 function posBlock(p) {
   if (!p) return `<div class="pos"><div><span class="st unknown">unknown</span><b>Proof of Stock</b> \u00b7 issuer check not available</div></div>`;
   const ic = p.issuerCheck, pb = p.preBuy;
   const link = ic.passport ? ` \u00b7 <a href="${esc(ic.passport)}" rel="noopener">passport</a>` : "";
   const buy = pb ? `<div><span class="st ${pb.decision}">${esc(pb.decision)}</span>Pre-buy check at this size${pb.failed.length ? ` \u00b7 failed: ${esc(pb.failed.join(", "))}` : ""}${pb.unchecked.length ? ` \u00b7 could not check: ${esc(pb.unchecked.join(", "))}` : ""}</div>` : `<div class="cap">${esc(p.preBuyNote || "")}</div>`;
-  return `<div class="pos"><div><span class="st ${ic.status}">${POSLBL[ic.status] || "unknown"}</span><b>Proof of Stock</b> issuer / look-alike check \u00b7 ${esc(ic.detail || "")}${link}</div>${buy}<div class="cap">As returned by proofofstock.com. Unknown means it could not be read or decided, not verified. Not an endorsement.</div></div>`;
+  return `<div class="pos"><div><span class="st ${ic.status}">${POSLBL[ic.status] || "unknown"}</span><b>Proof of Stock</b> issuer / look-alike check \u00b7 ${esc(ic.detail || "")}${link}</div>${ic.coverage ? `<div>Coverage: ${esc(ic.coverage)}</div>` : ""}${buy}<div class="cap">As returned by proofofstock.com. Unknown means it could not be read or decided, not verified. Not an endorsement.</div></div>`;
 }
 function render(g) {
   const x = g.executable, head = g.reasons.find(r => r.level === g.verdict) || g.reasons.find(r => r.code === "PRICE_VS_FAIR") || g.reasons[0];
@@ -176,12 +177,14 @@ $("covb").onclick = (e) => { const tr = e.target.closest("tr[data-s]"); if (!tr)
 async function developers() {
   const mcp = { mcpServers: { navigator: { type: "http", url: O + "/mcp" } } };
   $("mcpcfg").textContent = JSON.stringify(mcp, null, 2);
-  $("curl").textContent = `curl -i "${O}/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000"`;
+  $("curl").textContent = `curl -i "${O}/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000"\n# batch, up to 10 swaps:\ncurl -i "${O}/api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500"`;
+  $("badgeimg").src = O + "/badge/NVDAc.svg";
+  $("embed").textContent = `![NAVigator NVDAc](${O}/badge/NVDAc.svg)\n<iframe src="${O}/embed/NVDAc" width="440" height="230" style="border:0"></iframe>`;
   $("cp").onclick = async () => { try { await navigator.clipboard.writeText($("mcpcfg").textContent); $("cp").textContent = "Copied"; setTimeout(() => $("cp").textContent = "Copy", 1500); } catch { } };
   const usdc = (a) => "$" + (Number(a) / 1e6).toString();
   let paid = [];
   try { const m = await fetch("/.well-known/x402").then(r => r.json()); paid = (m.resources || []).map(r => ({ path: new URL(r.resource).pathname.replace(/\/NVDAc$/, "/{symbol}"), price: usdc(r.accepts?.[0]?.amount) })); } catch { }
-  const free = [["POST /mcp", "free · 10 tools incl. check_swap"], ["GET /api/guard", "free · 10/min, then 402"], ["GET /api/fair/{symbol}", "free tier, then 402"]];
+  const free = [["POST /mcp", "free · 11 tools incl. check_swap(s)"], ["GET /api/guard", "free · 10/min, then 402"], ["GET /api/guard/batch", "free · 2/min, then 402"], ["GET /badge/{symbol}.svg", "free · embeddable"], ["GET /api/fair/{symbol}", "free tier, then 402"]];
   $("eps").innerHTML = `<tbody>${paid.map(p => `<tr><td><code>GET ${esc(p.path)}</code></td><td>${p.price} USDC</td></tr>`).join("")}${free.map(f => `<tr><td><code>${f[0]}</code></td><td>${f[1]}</td></tr>`).join("")}</tbody>`;
   try {
     const c = await fetch("/api/paid-calls").then(r => r.json());

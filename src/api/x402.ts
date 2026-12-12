@@ -48,9 +48,9 @@ export function requirements(c: X402Cfg, amount?: string) {
   return { scheme: "exact", network: c.network, amount: amount ?? c.amount, asset: u.asset, payTo: c.payTo, maxTimeoutSeconds: c.maxTimeoutSeconds, extra: { name: u.name, version: u.version } };
 }
 /** Prices (USDC atomic, 6 decimals) for paid shovel routes. Fair keeps the server default (X402_PRICE_ATOMIC / 1000 = $0.001). */
-export const X402_ROUTE_AMOUNT = { check: "5000", snapshot: "10000", afterhours: "5000", guard: "2000" } as const;
+export const X402_ROUTE_AMOUNT = { check: "5000", snapshot: "10000", afterhours: "5000", guard: "2000", guardBatch: "10000" } as const;
 
-export type PaidKind = "fair-list" | "fair-symbol" | "check" | "snapshot" | "afterhours" | "guard";
+export type PaidKind = "fair-list" | "fair-symbol" | "check" | "snapshot" | "afterhours" | "guard" | "guard-batch";
 export interface PaidRoute { kind: PaidKind; amount: string; symbol?: string }
 
 function pathnameOf(resourceUrl: string): string {
@@ -70,6 +70,7 @@ export function paidRoute(resourceUrl: string, fairAmount = "1000"): PaidRoute |
     if (path === "/api/x402/snapshot" || path === "/api/x402/snapshot/") return { kind: "snapshot", amount: X402_ROUTE_AMOUNT.snapshot };
     if (path === "/api/x402/afterhours" || path === "/api/x402/afterhours/") return { kind: "afterhours", amount: X402_ROUTE_AMOUNT.afterhours };
     if (path === "/api/x402/guard" || path === "/api/x402/guard/") return { kind: "guard", amount: X402_ROUTE_AMOUNT.guard };
+    if (path === "/api/x402/guard/batch" || path === "/api/x402/guard/batch/") return { kind: "guard-batch", amount: X402_ROUTE_AMOUNT.guardBatch };
   } catch { /* ignore malformed URLs */ }
   return null;
 }
@@ -88,6 +89,7 @@ const BAZAAR_DESC_CHECK = "Pre-trade check for a Coinbase tokenized stock on Bas
 const BAZAAR_DESC_SNAPSHOT = `Batch snapshot of all ${COVERAGE_TEXT}. Each row: 24/7 Hyperliquid fair vs the Aerodrome pool, all-in net edge at $1,000, a go/no-go for a default buy, session and dividend flags. One paid call instead of polling each symbol. Not available to US persons.`;
 const BAZAAR_DESC_AFTERHOURS = "Weekend and after-hours board for Coinbase tokenized stocks on Base. Official NAV feeds are 24/5 and hold the last close; Aerodrome still trades. Returns a confidence and staleness summary, live 24/7 fair vs pool gaps, and historical closed-hours sample counts. Query: days (1-14). Not available to US persons.";
 const BAZAAR_DESC_GUARD = "Swap guard for a Coinbase tokenized stock on Base: one call before an Aerodrome swap that answers ok, warn or block with reasons. Compares the executable price at your USD size with 24/7 Hyperliquid fair value, flags thin pools, closed-market stale references, perp-feed issues, pools that cannot fill and fair-value-only tokens, and suggests a limit price. Defaults: ok up to 50 bps worse than fair, warn up to 150, block above (override with okBps, warnBps). Query: token, side, sizeUsd, optional expectedPrice, maxSlippageBps. Price-quality check only, not investment advice. Not available to US persons.";
+const BAZAAR_DESC_GUARD_BATCH = "Batch swap guard for an agent's tokenized-stock basket on Base: up to 10 items (TOKEN[:buy|sell][:usd]) in one call, each answered ok, warn or block with reasons, the executable Aerodrome price at that size vs 24/7 fair value, a suggested limit and the Proof of Stock issuer / look-alike check. Query: tokens, optional side, sizeUsd, okBps, warnBps. Price-quality check only, not investment advice. Not available to US persons.";
 
 const BAZAAR_EXAMPLE_ROW = {
   symbol: "NVDAc",
@@ -230,6 +232,16 @@ const GUARD_QUERY = {
   },
   required: ["token"],
 };
+const GUARD_BATCH_QUERY = {
+  properties: {
+    tokens: { type: "string", description: "Comma-separated items, up to 10: TOKEN[:buy|sell][:usd], e.g. NVDAc,AAPLc:sell,TSLAc:buy:2500. TOKEN = symbol (NVDAc), ticker (NVDA) or token address." },
+    side: { type: "string", enum: ["buy", "sell"], description: "Default side for items without one. Defaults to buy." },
+    sizeUsd: { type: "string", description: "Default USD size for items without one. Defaults to 1000, max 100000." },
+    okBps: { type: "string", description: "ok threshold, bps worse than fair. Default 50." },
+    warnBps: { type: "string", description: "warn threshold, bps worse than fair; above is block. Default 150." },
+  },
+  required: ["tokens"],
+};
 const AFTERHOURS_QUERY = {
   properties: { days: { type: "string", description: "Lookback in days for closed-hours pool samples, 1-14. Defaults to 7." } },
 };
@@ -253,6 +265,7 @@ function routeDescription(route: PaidRoute | null): string {
   if (route.kind === "check") return BAZAAR_DESC_CHECK;
   if (route.kind === "snapshot") return BAZAAR_DESC_SNAPSHOT;
   if (route.kind === "guard") return BAZAAR_DESC_GUARD;
+  if (route.kind === "guard-batch") return BAZAAR_DESC_GUARD_BATCH;
   return BAZAAR_DESC_AFTERHOURS;
 }
 
@@ -261,6 +274,7 @@ function routeTags(route: PaidRoute | null): string[] {
   if (route?.kind === "snapshot") return ["stocks", "fair-value", "base", "batch"];
   if (route?.kind === "afterhours") return ["stocks", "fair-value", "base", "after-hours"];
   if (route?.kind === "guard") return ["stocks", "fair-value", "base", "pre-trade", "swap-guard"];
+  if (route?.kind === "guard-batch") return ["stocks", "fair-value", "base", "pre-trade", "swap-guard", "batch"];
   return ["stocks", "fair-value", "base"];
 }
 
@@ -308,6 +322,9 @@ export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
   }
   if (route.kind === "guard") {
     return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: { token: "NVDAc", side: "buy", sizeUsd: "1000" } }, output: { type: "json", example: BAZAAR_EXAMPLE_GUARD } }, schema: httpGetSchema({ queryParamsSchema: GUARD_QUERY }) } };
+  }
+  if (route.kind === "guard-batch") {
+    return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: { tokens: "NVDAc,AAPLc:sell", sizeUsd: "1000" } }, output: { type: "json", example: { count: 1, counts: { ok: 1, warn: 0, block: 0, error: 0 }, results: [BAZAAR_EXAMPLE_GUARD], maxItems: 10 } } }, schema: httpGetSchema({ queryParamsSchema: GUARD_BATCH_QUERY }) } };
   }
   if (route.kind === "snapshot") {
     return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: {} }, output: { type: "json", example: BAZAAR_EXAMPLE_SNAPSHOT } }, schema: httpGetSchema({ queryParamsSchema: NO_QUERY }) } };

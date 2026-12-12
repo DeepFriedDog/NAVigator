@@ -28,7 +28,7 @@ import { paidCalls, isTeamWallet, TEAM_WALLET_HASHES } from "../src/treasury/pai
 import { createHash } from "node:crypto";
 import { PosClient, mapBuy, mapVerify } from "../src/partners/pos-gate.js";
 import { clientIpFrom, countryFrom, geoOverrideAllowed } from "../src/api/geo.js";
-import { evaluateGuard, guardThresholds, parseGuardArgs, GUARD_DEFAULTS, type GuardInput } from "../src/api/guard.js";
+import { evaluateGuard, guardThresholds, parseGuardArgs, parseGuardBatch, summarizeBatch, GUARD_BATCH_MAX, GUARD_DEFAULTS, type GuardInput } from "../src/api/guard.js";
 
 let fails = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) fails++; };
 const PAY = "0x000000000000000000000000000000000000dEaD";
@@ -239,10 +239,10 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   const o = "https://navigator-stocks.up.railway.app";
   const doc: any = openapiDoc(dc, o);
   const paid = Object.entries<any>(doc.paths).filter(([, v]) => v.get?.["x-payment-info"]);
-  ok(doc.openapi.startsWith("3.") && doc.info.title && doc.info["x-guidance"] && doc.info.version && paid.length === 6, "openapi: required top-level fields and 6 paid operations");
+  ok(doc.openapi.startsWith("3.") && doc.info.title && doc.info["x-guidance"] && doc.info.version && paid.length === 7, "openapi: required top-level fields and 7 paid operations");
   ok(paid.every(([, v]) => v.get.responses["402"] && v.get["x-payment-info"].protocols?.[0]?.x402 && v.get["x-payment-info"].price.mode === "fixed" && v.get.responses["200"]), "openapi: every paid operation has x-payment-info (x402, fixed price), a 200 schema and a 402 response");
   const man: any = x402Manifest(dc, o);
-  ok(man.resources.length === 6 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
+  ok(man.resources.length === 7 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
   ok(paid.every(([p, v]) => { const m = man.resources.find((r: any) => r.resource.replace(o, "") === p); return m && Number(v.get["x-payment-info"].price.amount) * 1e6 === Number(m.accepts[0].amount); }), "openapi prices equal manifest prices");
   ok(JSON.stringify(doc).indexOf("PRIVATE") < 0 && /\$0\.005 per call/.test(llmsTxt(dc, o)), "llms.txt lists prices");
 ok(paid.every(([p]) => !p.includes("{")), "openapi: paid paths are concrete URLs (no {symbol} template for x402scan to register literally)");
@@ -372,6 +372,12 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(mapVerify(listed, A).status === "listed", "pos: listed true => listed");
   ok(mapVerify({ results: [{ listed: false, address: A, impostor: { kinds: ["registry_symbol"], imitates_symbol: "NVDAc" } }] }, A).status === "look_alike", "pos: impostor => look_alike");
   ok(mapVerify({ results: [{ listed: false, address: A, impostor: null }] }, A).status === "not_listed", "pos: listed false => not_listed (not 'fake')");
+  { const nl = mapVerify({ results: [{ listed: false, address: A, impostor: null, coverage_note: "Covers Coinbase, Dinari, Robinhood and Ondo lists" }] }, A);
+    ok(/Not covered by Proof of Stock's issuer lists \(Coinbase, Dinari, Robinhood, Ondo\)/.test(nl.detail ?? "") && !/unlisted|fake\b(?!.*not a statement)/i.test((nl.detail ?? "").replace("not a statement that it is fake", "")), "pos: not_listed worded as not covered by the issuer lists");
+    ok(nl.coverage === "Covers Coinbase, Dinari, Robinhood and Ondo lists" && mapVerify({ results: [{ listed: true, address: A, coverage: { note: "n1" } }] }, A).coverage === "n1" && mapVerify({ results: [{ listed: true, address: A }] }, A).coverage === null, "pos: coverage note passed through when present");
+    const gnl = evaluateGuard({ symbol: "X", token: A, side: "buy", sizeUsd: 1000, hasPool: true, fair: 100, fairSource: "HL_MID", fairFlags: [], snapAgeSec: 5, session: { phase: "open", label: "open", marketOpen: true }, exec: { avgPx: 100.05, midBefore: 100, impactBps: 5, amountOut: 9.99 }, checks: { verdict: "ok", blockReason: null }, pos: { source: "proofofstock.com", issuerCheck: nl, preBuy: null, preBuyNote: null } } as any);
+    const rr = gnl.reasons.find((r) => r.code === "POS_NOT_LISTED");
+    ok(gnl.verdict === "block" && !!rr && rr.text.startsWith("Not covered by Proof of Stock's issuer lists") && rr.text.includes("Coverage note from Proof of Stock"), "pos: not covered still blocks for agents, reason text + coverage note"); }
   ok(mapVerify({}, A).status === "unknown" && mapVerify({ results: [{ listed: null, address: A }] }, A).status === "unknown" && mapVerify({ results: [{ listed: "yes", address: A }] }, A).status === "unknown", "pos: anything but an explicit boolean is unknown");
   ok(mapBuy({ decision: "allow", rules: [] }).decision === "allow" && mapBuy({ decision: "maybe" }).decision === "unknown" && mapBuy({}).decision === "unknown", "pos: decision other than allow/deny is unknown");
   const mb = mapBuy({ decision: "deny", failed: ["max_premium"], unchecked: [] });
@@ -423,5 +429,40 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(geo({ "cf-ipcountry": "DE" }, null, { GEO_TRUST_COUNTRY_HEADERS: "1" }).cc === "DE", "geo: country headers honoured only when explicitly trusted");
   ok(geo({ "x-forwarded-for": "6.6.6.6, 5.2.3.4" }, null).cc === "RO" && geo({}, null).cc === null, "geo: normal non-US client passes; unknown stays unknown");
   ok(blockedRegionPaidAction("/api/x402/guard", true, true) === "block" && blockedRegionPaidAction("/api/x402/snapshot", false, true) === "challenge", "geo: 451-before-verify rule for paid routes unchanged");
+}
+{ // batch swap guard
+  const q = (o: Record<string, string>) => (k: string) => o[k] ?? null;
+  const b1 = parseGuardBatch(q({ tokens: "NVDAc, AAPLc:sell ,TSLAc:buy:2500,MSFTc:250", sizeUsd: "1000" }));
+  ok(!b1.error && b1.items.length === 4 && b1.items[0].side === "buy" && b1.items[0].sizeUsd === 1000 && b1.items[1].side === "sell" && b1.items[2].sizeUsd === 2500 && b1.items[3].sizeUsd === 250 && b1.items[3].side === "buy", "batch: TOKEN[:side][:usd] items parse with defaults");
+  ok(parseGuardBatch(q({ side: "sell", tokens: "NVDAc" })).items[0].side === "sell", "batch: default side applies");
+  ok(/required/.test(parseGuardBatch(q({})).error ?? ""), "batch: tokens required");
+  ok(/at most/.test(parseGuardBatch(q({ tokens: Array.from({ length: GUARD_BATCH_MAX + 1 }, (_, i) => "T" + i).join(",") })).error ?? ""), "batch: more than the max is refused");
+  const b2 = parseGuardBatch(q({ tokens: "NVDAc:hold,AAPLc:9999999" }));
+  ok(!b2.error && /bad item/.test(b2.items[0].error ?? "") && /bad item/.test(b2.items[1].error ?? ""), "batch: a bad item gets its own error, others still run");
+  ok(JSON.stringify(summarizeBatch([{ verdict: "ok" }, { verdict: "block" }, { error: "x" }, { verdict: "ok" }])) === JSON.stringify({ ok: 2, warn: 0, block: 1, error: 1 }), "batch: counts");
+  ok(paidRoute("/api/x402/guard/batch")?.kind === "guard-batch" && paidRoute("/api/x402/guard/batch")?.amount === "10000" && paidRoute("/api/x402/guard")?.amount === "2000", "batch: paid route $0.01, single guard price unchanged");
+  ok(TOOLS.some((t: any) => t.name === "check_swaps") && TOOLS.some((t: any) => t.name === "check_swap"), "batch: MCP check_swaps tool listed");
+  const od: any = openapiDoc(x402Config({ X402_PAY_TO: "0x" + "9".repeat(40), X402_FACILITATOR_URL: "https://facilitator.invalid" }), "https://x.test"); ok(!!od.paths["/api/x402/guard/batch"] && !!od.paths["/api/guard/batch"], "batch: in openapi (paid + free)");
+  const ext: any = bazaarExtensions("https://x.test/api/x402/guard/batch"); ok(ext?.bazaar?.schema && JSON.stringify(ext).includes("tokens"), "batch: bazaar schema has tokens");
+  // Proof of Stock: one batched /verify call fills the cache for all tokens
+  const A1 = "0x" + "1".repeat(40), A2 = "0x" + "2".repeat(40);
+  let vc = 0; const bf: any = async (u: string) => { if (u.includes("/verify")) vc++; return { ok: true, status: 200, json: async () => ({ results: [{ address: A1, listed: true, issuer: "Coinbase" }, { address: A2, listed: false, impostor: null }] }) }; };
+  const pc = new PosClient(bf, () => 1);
+  await pc.prefetchIssuers([A1, A2, null, "NVDAc"]);
+  const ga = await pc.gate(A1, "buy", 1000, { preBuy: false }), gb = await pc.gate(A2, "buy", 1000, { preBuy: false });
+  ok(vc === 1 && ga.issuerCheck.status === "listed" && gb.issuerCheck.status === "not_listed", "batch pos: one /verify call for the whole basket");
+  ok(ga.preBuy === null && /single-token guard/.test(ga.preBuyNote ?? ""), "batch pos: no per-item pre-buy calls");
+}
+{ // badge / embed
+  const { badgeSvg, badgeState, embedHtml } = await import("../src/api/badge.js");
+  const row = (buy: number, sell: number, thin = false, exhausted = false) => ({ fair: 100, poolPrice: 100, thinPool: thin, executable: { sizes: [{ usd: 1000, buy: { avgPx: 100, vsFairBps: buy, exhausted }, sell: { avgPx: 100, vsFairBps: sell, exhausted } }] } });
+  const o = { side: "buy" as const, usd: 1000, live: true };
+  ok(badgeState(row(10, -10), o).color === "#1f9d55" && /10\.0 bps worse than fair/.test(badgeState(row(10, -10), o).text), "badge: ok colour and wording");
+  ok(badgeState(row(-3, 0), o).text.includes("better than fair") && badgeState(row(100, 0), o).color === "#c27c0e" && badgeState(row(400, 0), o).color === "#c0392b", "badge: warn / block thresholds");
+  ok(badgeState(row(0, 200), { ...o, side: "sell" }).color === "#1f9d55" && /better/.test(badgeState(row(0, 200), { ...o, side: "sell" }).text) && badgeState(row(0, -200), { ...o, side: "sell" }).color === "#c0392b", "badge: sell sign (sell above fair is better)");
+  ok(/too thin/.test(badgeState(row(0, 0, false, true), o).text) && /thin pool/.test(badgeState(row(5, 0, true), o).text), "badge: exhausted / thin pool");
+  ok(badgeState(row(5, 0), { ...o, live: false }).text === "data not live" && badgeState(null, o).text === "unknown token" && /no pool/.test(badgeState({ fair: 5, executable: null }, o).text), "badge: not live / unknown / fair-only");
+  const svg = badgeSvg("<x>", row(5, 0), o); ok(svg.startsWith("<svg") && !svg.includes("<x>") && svg.includes("&lt;x&gt;"), "badge: SVG escapes input");
+  const em = embedHtml("NVDAc", row(5, 0), o, "https://o.test"); ok(em.includes("not investment advice") && em.includes("https://o.test/?token=NVDAc"), "embed: card has disclaimer and guard link");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);

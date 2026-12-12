@@ -120,6 +120,8 @@ One fair value (Hyperliquid HIP-3 perp x Coinbase share multiplier vs the Aerodr
 | `GET /api/x402/check/{symbol}` | Paid twin of the pre-trade check, $0.005 USDC |
 | `GET /api/guard?token=&side=&sizeUsd=` | Swap guard: ok / warn / block before a swap, with reasons, executable price vs fair at that size and a suggested limit. Defaults ok <= 50 bps worse than fair, warn <= 150, block above or when the pool cannot fill (override `okBps`, `warnBps`; optional `expectedPrice`, `maxSlippageBps`). Free 10/min per IP, then 402 |
 | `GET /api/x402/guard` | Paid twin of the swap guard, $0.002 USDC |
+| `GET /api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500` | Batch swap guard, up to 10 swaps per call, $0.01 USDC (free tier `GET /api/guard/batch`, 2/min; MCP tool `check_swaps`) |
+| `GET /badge/{symbol}.svg`, `GET /embed/{symbol}` | Embeddable live badge (SVG) and card (iframe): executable price at $1k (or `?size=100`, `?side=sell`) vs fair value |
 | `GET /api/x402/snapshot` | Paid batch of all 55 covered names (32 with an Aerodrome pool) with net edge at $1,000 and a default-buy decision, $0.01 USDC |
 | `GET /api/x402/afterhours` | Paid after-hours board + confidence, $0.005 USDC |
 | `GET /api/x402/fair`, `/api/x402/fair/{symbol}` | Paid fair-value twins, $0.001 USDC |
