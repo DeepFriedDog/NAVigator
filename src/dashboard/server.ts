@@ -2,8 +2,9 @@
  * Read-only dashboard + JSON API. No secrets, no wallet keys, no signing.
  * Data source priority: local recorder (data/latest.json, if < 2 min old) -> in-process live collector (public APIs; default on)
  * -> bundled demo snapshot (data/demo/). Listens on $PORT (Railway) or DASHBOARD_PORT (default 8787).
- * Geo-block: US (+territories) -> HTTP 451. Country = ?geo=XX test override, else an edge country header (Cloudflare/Vercel),
- * else an OFFLINE lookup (bundled geoip-country DB, no API key) of the first X-Forwarded-For IP (Railway sets XFF), else the socket IP.
+ * Geo-block: US (+territories) -> HTTP 451. Country = OFFLINE lookup (bundled geoip-country DB, no API key) of the client IP
+ * (X-Real-IP, else the rightmost X-Forwarded-For entry, else the socket IP; see src/api/geo.ts). The ?geo=XX override only works
+ * with GEO_DEV_OVERRIDE=1 outside production, and client-sendable country headers are ignored unless GEO_TRUST_COUNTRY_HEADERS=1.
  */
 import http from "node:http";
 import geoip from "geoip-country";
@@ -22,6 +23,7 @@ import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
 import { executableGap } from "../api/executable.js";
+import { clientIpFrom, countryFrom } from "../api/geo.js";
 import { evaluateGuard, parseGuardArgs, type GuardExec } from "../api/guard.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
@@ -143,18 +145,9 @@ if (LIVE) {
   tick();
 }
 
-function clientIp(req: http.IncomingMessage): string | null {
-  const xff = req.headers["x-forwarded-for"];
-  const first = (Array.isArray(xff) ? xff[0] : xff)?.split(",")[0]?.trim();
-  const ip = first || req.socket.remoteAddress || "";
-  return ip.replace(/^::ffff:/, "") || null;
-}
+function clientIp(req: http.IncomingMessage): string | null { return clientIpFrom(req.headers, req.socket.remoteAddress); }
 export function country(req: http.IncomingMessage, url: URL): { cc: string | null; via: string } {
-  const q = url.searchParams.get("geo"); if (q) return { cc: q.toUpperCase(), via: "query override" };
-  for (const h of cfg.geo.countryHeaders) { const v = req.headers[h]; if (typeof v === "string" && v && v !== "XX") return { cc: v.toUpperCase(), via: h }; }
-  const ip = clientIp(req);
-  if (ip) { const g = geoip.lookup(ip); if (g?.country) return { cc: g.country.toUpperCase(), via: "ip lookup" }; }
-  return { cc: null, via: "unknown" };
+  return countryFrom({ headers: req.headers, query: url.searchParams.get("geo"), socketAddr: req.socket.remoteAddress, env: process.env, countryHeaders: cfg.geo.countryHeaders, lookup: (ip) => geoip.lookup(ip)?.country ?? null });
 }
 const hits = new Map<string, number[]>();
 function limited(ip: string, perMin: number) { const now = Date.now(); const a = (hits.get(ip) ?? []).filter((t) => now - t < 60_000); a.push(now); hits.set(ip, a); if (hits.size > 5000) hits.clear(); return a.length > perMin; }

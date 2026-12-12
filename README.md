@@ -45,7 +45,7 @@ npm run recorder:start    # hidden, detached recorder (no console window); log: 
 npm run recorder:status   # pid + counters + last log lines
 npm run recorder:stop     # stop it
 npm run sim               # paper sim over everything recorded so far, with a US-market-hours vs off-hours split (writes data\sim\latest-sim.json)
-npm run dashboard         # http://localhost:8787  (add ?geo=US to see the geo-block)
+npm run dashboard         # http://localhost:8787  (to see the geo-block locally: `GEO_DEV_OVERRIDE=1 npm run dashboard`, then add ?geo=US)
 npm run builder-code      # shows the ERC-8021 suffix for BUILDER_CODE in .env (placeholder if unset)
 ```
 **Autostart:** `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1` registers the per-user scheduled task `NAVigator-Recorder`. At logon (after a 1 min delay) it runs `scripts\recorder-autostart.vbs` through wscript, so no window appears, and the launcher does nothing if the recorder is already running.
@@ -57,7 +57,7 @@ The recorder is single-instance (`data\recorder.pid`). After a restart it resume
 - Data priority: (1) a local recorder's `data/latest.json` if under 2 min old; (2) an in-process live collector polling public APIs every 30 s (`LIVE_COLLECT=1`, the default); (3) the bundled `data/demo/snapshot.json`.
 - Health check: `/healthz`. API: `/api/latest`, `/api/sim`, `/api/meta`.
 - Optional env: `BASE_RPC_URL` (a private RPC, to avoid public-RPC 429s), `DASH_POLL_SECONDS`, `BUILDER_CODE` (display only).
-- Geo-block order: `?geo=XX` test override, then an edge country header (`cf-ipcountry` / `x-vercel-ip-country` / `x-country-code`), then an **offline lookup** of the first `X-Forwarded-For` IP (Railway sets it) against the bundled `geoip-country` database (no API key, no network call), then the socket IP. US and territories get HTTP 451. The database is a snapshot; refresh it with `npm update geoip-country`.
+- Geo-block: US and territories get HTTP 451, decided by an **offline lookup** of the client IP against the bundled `geoip-country` database (no API key, no network call). Client IP = `X-Real-IP` (set by Railway's edge), else the **rightmost** `X-Forwarded-For` entry, else the socket address; the leftmost entry is never trusted. The `?geo=XX` override exists for local testing only: it needs `GEO_DEV_OVERRIDE=1` and is refused in production and on Railway. Country headers (`cf-ipcountry`, `x-vercel-ip-country`, `x-country-code`) are ignored unless `GEO_TRUST_COUNTRY_HEADERS=1` (only set that behind a proxy that overwrites them). The database is a snapshot; refresh it with `npm update geoip-country`.
 
 ## Architecture
 ```

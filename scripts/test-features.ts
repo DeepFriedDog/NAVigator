@@ -26,6 +26,7 @@ import { COVERAGE } from "../src/api/coverage.js";
 import { loadConfig } from "../src/config.js";
 import { paidCalls, isTeamWallet, TEAM_WALLET_HASHES } from "../src/treasury/paid-calls.js";
 import { createHash } from "node:crypto";
+import { clientIpFrom, countryFrom, geoOverrideAllowed } from "../src/api/geo.js";
 import { evaluateGuard, guardThresholds, parseGuardArgs, GUARD_DEFAULTS, type GuardInput } from "../src/api/guard.js";
 
 let fails = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) fails++; };
@@ -362,5 +363,24 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(bz.bazaar?.schema?.properties?.input?.properties?.queryParams?.properties?.token && bz.bazaar.info.output.example.verdict, "guard: bazaar input schema + example");
   ok(blockedRegionPaidAction("/api/x402/guard", true, true) === "block" && blockedRegionPaidAction("/api/x402/guard", false, true) === "challenge", "guard: US geo rule like other paid routes");
   ok(TOOLS.some((t: any) => t.name === "check_swap" && t.inputSchema.required.includes("token")), "guard: MCP check_swap tool listed");
+}
+// ---- geo-block hardening
+{
+  const lk = (ip: string) => (ip === "8.8.8.8" ? "US" : ip === "5.2.3.4" ? "RO" : null);
+  const H = ["cf-ipcountry", "x-vercel-ip-country", "x-country-code"];
+  const geo = (headers: any, query: string | null, env: any = {}, sock = "10.0.0.1") => countryFrom({ headers, query, socketAddr: sock, env, countryHeaders: H, lookup: lk });
+  ok(clientIpFrom({ "x-forwarded-for": "6.6.6.6, 8.8.8.8" }, "10.0.0.1") === "8.8.8.8", "geo: rightmost X-Forwarded-For entry is used, not the spoofable leftmost");
+  ok(clientIpFrom({ "x-forwarded-for": "6.6.6.6", "x-real-ip": "5.2.3.4" }, "10.0.0.1") === "5.2.3.4", "geo: X-Real-IP wins over X-Forwarded-For");
+  ok(clientIpFrom({}, "::ffff:5.2.3.4") === "5.2.3.4" && clientIpFrom({ "x-forwarded-for": "garbage!" }, "9.9.9.9") === "9.9.9.9", "geo: socket fallback, junk header ignored");
+  ok(clientIpFrom({ "x-forwarded-for": "1.1.1.1, 2.2.2.2" }, null) !== clientIpFrom({ "x-forwarded-for": "3.3.3.3, 2.2.2.2" }, null) === false, "geo: rotating the leftmost XFF entry does not change the rate-limit key");
+  ok(geo({ "x-real-ip": "8.8.8.8" }, "RO").cc === "US" && geo({ "x-real-ip": "8.8.8.8" }, "RO").via === "ip lookup", "geo: ?geo=RO no longer bypasses the US block by default");
+  ok(geo({ "x-real-ip": "8.8.8.8" }, "RO", { NODE_ENV: "production", GEO_DEV_OVERRIDE: "1" }).cc === "US", "geo: override refused in production even with the dev flag");
+  ok(geo({ "x-real-ip": "8.8.8.8" }, "RO", { RAILWAY_PROJECT_ID: "x", GEO_DEV_OVERRIDE: "1" }).cc === "US", "geo: override refused on Railway even with the dev flag");
+  ok(geo({ "x-real-ip": "8.8.8.8" }, "RO", { GEO_DEV_OVERRIDE: "1" }).cc === "RO" && geoOverrideAllowed({ GEO_DEV_OVERRIDE: "1" }) && !geoOverrideAllowed({}), "geo: override works only with GEO_DEV_OVERRIDE=1 outside production");
+  ok(geo({ "x-real-ip": "8.8.8.8", "cf-ipcountry": "RO", "x-country-code": "RO" }, null).cc === "US", "geo: client-sent country headers cannot unblock a US IP");
+  ok(geo({ "x-real-ip": "5.2.3.4", "cf-ipcountry": "US" }, null).cc === "RO", "geo: nor can they block a non-US IP");
+  ok(geo({ "cf-ipcountry": "DE" }, null, { GEO_TRUST_COUNTRY_HEADERS: "1" }).cc === "DE", "geo: country headers honoured only when explicitly trusted");
+  ok(geo({ "x-forwarded-for": "6.6.6.6, 5.2.3.4" }, null).cc === "RO" && geo({}, null).cc === null, "geo: normal non-US client passes; unknown stays unknown");
+  ok(blockedRegionPaidAction("/api/x402/guard", true, true) === "block" && blockedRegionPaidAction("/api/x402/snapshot", false, true) === "challenge", "geo: 451-before-verify rule for paid routes unchanged");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);
