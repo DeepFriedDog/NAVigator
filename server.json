@@ -2,12 +2,12 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.DeepFriedDog/navigator",
   "title": "NAVigator",
-  "description": "Fair value for Coinbase tokenized stocks on Base. Free MCP; x402 paid check, snapshot, after-hours.",
+  "description": "Swap guard for Coinbase tokenized stocks on Base: ok/warn/block vs 24/7 fair value. Free MCP, x402.",
   "repository": {
     "url": "https://github.com/DeepFriedDog/NAVigator",
     "source": "github"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "websiteUrl": "https://navigator-stocks.up.railway.app/agents",
   "remotes": [
     {
