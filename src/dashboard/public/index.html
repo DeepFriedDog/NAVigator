@@ -24,6 +24,7 @@ section.blk{margin-top:var(--s-8)}
 .verdict .why{font:var(--t-body);color:var(--c-text)} .verdict .why small{display:block;color:var(--c-text-2);font:var(--t-small);margin-top:4px}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s-3);margin-top:var(--s-4)}
 .kpi{background:var(--c-inset);border:1px solid var(--c-line);border-radius:var(--r-md);padding:var(--s-3)} .kpi .v{font:var(--t-num-lg);margin-top:4px} .kpi .s{font:var(--t-cap);color:var(--c-text-3);margin-top:4px}
+.pos{margin-top:var(--s-4);padding:var(--s-3) var(--s-4);border:1px solid var(--c-line);border-radius:var(--r-md);background:var(--c-inset);font:var(--t-small);color:var(--c-text-2);display:grid;gap:4px}.pos b{color:var(--c-text);font-weight:600}.pos .st{font:600 11px/1 var(--f-mono);padding:4px 6px;border-radius:var(--r-sm);border:1px solid var(--c-line-strong);text-transform:uppercase;margin-right:6px}.pos .st.listed,.pos .st.allow{color:var(--c-ok);border-color:#1E5A4C}.pos .st.not_listed,.pos .st.look_alike,.pos .st.deny{color:var(--c-danger);border-color:var(--c-danger-line)}.pos .st.unknown{color:var(--c-text-2)}
 ul.reasons{list-style:none;margin:var(--s-4) 0 0;padding:0;display:grid;gap:6px}
 ul.reasons li{display:flex;gap:10px;align-items:baseline;font:var(--t-small);color:var(--c-text-2)}
 ul.reasons .lv{flex:0 0 auto;font:600 11px/1 var(--f-mono);padding:4px 6px;border-radius:var(--r-sm);border:1px solid var(--c-line-strong);color:var(--c-text-3);text-transform:uppercase}
@@ -120,6 +121,14 @@ async function check() {
   } catch (e) { out.innerHTML = `<div class="banner warn">Could not reach the server.</div>`; }
   finally { $("chk").disabled = false; out.style.opacity = 1; }
 }
+const POSLBL = { listed: "Issuer-listed", not_listed: "Not on issuer list", look_alike: "Look-alike", unknown: "Unknown" };
+function posBlock(p) {
+  if (!p) return `<div class="pos"><div><span class="st unknown">unknown</span><b>Proof of Stock</b> \u00b7 issuer check not available</div></div>`;
+  const ic = p.issuerCheck, pb = p.preBuy;
+  const link = ic.passport ? ` \u00b7 <a href="${esc(ic.passport)}" rel="noopener">passport</a>` : "";
+  const buy = pb ? `<div><span class="st ${pb.decision}">${esc(pb.decision)}</span>Pre-buy check at this size${pb.failed.length ? ` \u00b7 failed: ${esc(pb.failed.join(", "))}` : ""}${pb.unchecked.length ? ` \u00b7 could not check: ${esc(pb.unchecked.join(", "))}` : ""}</div>` : `<div class="cap">${esc(p.preBuyNote || "")}</div>`;
+  return `<div class="pos"><div><span class="st ${ic.status}">${POSLBL[ic.status] || "unknown"}</span><b>Proof of Stock</b> issuer / look-alike check \u00b7 ${esc(ic.detail || "")}${link}</div>${buy}<div class="cap">As returned by proofofstock.com. Unknown means it could not be read or decided, not verified. Not an endorsement.</div></div>`;
+}
 function render(g) {
   const x = g.executable, head = g.reasons.find(r => r.level === g.verdict) || g.reasons.find(r => r.code === "PRICE_VS_FAIR") || g.reasons[0];
   const cost = x?.costVsFairBps;
@@ -134,6 +143,7 @@ function render(g) {
     <div class="kpi"><div class="cap">Executable vs fair</div><div class="v ${cost == null ? "" : cost > 0 ? "warn" : "ok"}">${cost == null ? "\u2013" : sbps(cost) + " bps"}</div><div class="s">${costTxt}</div></div>
     <div class="kpi"><div class="cap">Suggested limit</div><div class="v">${px(g.suggestedLimitPrice)}</div><div class="s">${esc(g.suggestedLimitBasis || "")}</div></div>
   </div>
+  ${posBlock(g.proofOfStock)}
   <ul class="reasons">${g.reasons.map(r => `<li><span class="lv ${r.level}">${r.level}</span><span>${esc(r.text)}</span></li>`).join("")}</ul>
   <div class="gfoot"><span>${esc(g.session?.label || "")} \u00b7 thresholds: ok \u2264 ${g.thresholds.okBps} bps, warn \u2264 ${g.thresholds.warnBps} bps worse than fair \u00b7 ${new Date(g.timestamp).toLocaleTimeString()}</span><span>${swapLink}</span></div>`;
 }

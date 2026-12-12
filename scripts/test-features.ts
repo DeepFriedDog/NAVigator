@@ -26,6 +26,7 @@ import { COVERAGE } from "../src/api/coverage.js";
 import { loadConfig } from "../src/config.js";
 import { paidCalls, isTeamWallet, TEAM_WALLET_HASHES } from "../src/treasury/paid-calls.js";
 import { createHash } from "node:crypto";
+import { PosClient, mapBuy, mapVerify } from "../src/partners/pos-gate.js";
 import { clientIpFrom, countryFrom, geoOverrideAllowed } from "../src/api/geo.js";
 import { evaluateGuard, guardThresholds, parseGuardArgs, GUARD_DEFAULTS, type GuardInput } from "../src/api/guard.js";
 
@@ -364,6 +365,46 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(blockedRegionPaidAction("/api/x402/guard", true, true) === "block" && blockedRegionPaidAction("/api/x402/guard", false, true) === "challenge", "guard: US geo rule like other paid routes");
   ok(TOOLS.some((t: any) => t.name === "check_swap" && t.inputSchema.required.includes("token")), "guard: MCP check_swap tool listed");
 }
+// ---- Proof of Stock gate
+{
+  const A = "0xb20000000000000000000078ee7ce2fe4908108c";
+  const listed = { results: [{ listed: true, address: A, issuer: "coinbase", symbol: "NVDAc", impostor: null, passport: "https://proofofstock.com/?chain=base&address=" + A, checked_at: "t", valid_until: "u" }] };
+  ok(mapVerify(listed, A).status === "listed", "pos: listed true => listed");
+  ok(mapVerify({ results: [{ listed: false, address: A, impostor: { kinds: ["registry_symbol"], imitates_symbol: "NVDAc" } }] }, A).status === "look_alike", "pos: impostor => look_alike");
+  ok(mapVerify({ results: [{ listed: false, address: A, impostor: null }] }, A).status === "not_listed", "pos: listed false => not_listed (not 'fake')");
+  ok(mapVerify({}, A).status === "unknown" && mapVerify({ results: [{ listed: null, address: A }] }, A).status === "unknown" && mapVerify({ results: [{ listed: "yes", address: A }] }, A).status === "unknown", "pos: anything but an explicit boolean is unknown");
+  ok(mapBuy({ decision: "allow", rules: [] }).decision === "allow" && mapBuy({ decision: "maybe" }).decision === "unknown" && mapBuy({}).decision === "unknown", "pos: decision other than allow/deny is unknown");
+  const mb = mapBuy({ decision: "deny", failed: ["max_premium"], unchecked: [] });
+  ok(mb.decision === "deny" && mb.failed[0] === "max_premium", "pos: deny keeps failed rules");
+  let calls = 0; const okF: any = async (u: string) => { calls++; return { ok: true, status: 200, json: async () => (u.includes("/verify") ? listed : { decision: "unknown", failed: [], unchecked: ["max_premium"], summary: "s" }) }; };
+  let t = 1000; const c1 = new PosClient(okF, () => t);
+  const g1 = await c1.gate(A, "buy", 1000); const n1 = calls; await c1.gate(A, "buy", 1000);
+  ok(g1.issuerCheck.status === "listed" && g1.preBuy?.decision === "unknown" && calls === n1, "pos: results are cached (no second call inside the TTL)");
+  const sell = await c1.gate(A, "sell", 1000);
+  ok(sell.preBuy === null && /buys only/.test(sell.preBuyNote ?? ""), "pos: pre-buy check is for buys only");
+  const bad: any = async () => { throw new Error("boom"); };
+  const g2 = await new PosClient(bad, () => 0).gate(A, "buy", 1000);
+  ok(g2.issuerCheck.status === "unknown" && g2.preBuy?.decision === "unknown", "pos: fetch failure => unknown, never throws");
+  const slow: any = (u: string, init: any) => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(new Error("timeout"))));
+  const keep = setInterval(() => {}, 50); // AbortSignal.timeout timers are unref'd; keep the test process alive
+  const t0 = Date.now(); const g3 = await new PosClient(slow, Date.now, 150).gate(A, "buy", 1000);
+  clearInterval(keep);
+  ok(g3.issuerCheck.status === "unknown" && Date.now() - t0 < 2000, "pos: slow partner times out quickly => unknown");
+  const http500: any = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  ok((await new PosClient(http500, () => 0).gate(A, "buy", 1000)).issuerCheck.status === "unknown", "pos: HTTP 503 (no verdict) => unknown");
+  let bc = 0; const cnt: any = async (u: string) => { if (u.includes("check_before_buy")) bc++; return { ok: true, status: 200, json: async () => (u.includes("/verify") ? listed : { decision: "allow", rules: [] }) }; };
+  const c2 = new PosClient(cnt, () => 5000); for (const usd of [100, 200, 300, 400, 500]) await c2.gate(A, "buy", usd);
+  ok(bc === 3, "pos: check_before_buy calls are budgeted per minute");
+  const base2: GuardInput = { symbol: "NVDAc", token: A, side: "buy", sizeUsd: 1000, hasPool: true, fair: 100, fairSource: "HL_MID", fairFlags: [], snapAgeSec: 5, session: { phase: "open", label: "US market open", marketOpen: true }, exec: { avgPx: 100.05, midBefore: 100, impactBps: 5, amountOut: 9.99 }, checks: { verdict: "ok", blockReason: null } };
+  const gl = evaluateGuard({ ...base2, pos: g1 });
+  ok(gl.verdict === "ok" && gl.proofOfStock?.issuerCheck.status === "listed" && gl.reasons.some((r) => r.code === "POS_LISTED") && gl.reasons.some((r) => r.code === "POS_PREBUY_UNKNOWN"), "pos: guard shows listed + unknown pre-buy, verdict unaffected");
+  const gu = evaluateGuard({ ...base2, pos: g2 });
+  ok(gu.verdict === "ok" && gu.reasons.some((r) => r.code === "POS_UNKNOWN" && /Not verified/.test(r.text)) && !gu.reasons.some((r) => r.code === "POS_LISTED"), "pos: partner down => 'unknown', not verified, guard still answers");
+  const gx = evaluateGuard({ ...base2, pos: { source: "proofofstock.com", issuerCheck: mapVerify({ results: [{ listed: false, address: A, impostor: { kinds: ["registry_symbol"], imitates_symbol: "NVDAc" } }] }, A), preBuy: null, preBuyNote: null } });
+  ok(gx.verdict === "block" && gx.reasons.some((r) => r.code === "POS_LOOK_ALIKE"), "pos: look-alike => block");
+  ok(!/endors|recommend|verified by/i.test(JSON.stringify(gl.reasons)), "pos: wording makes no endorsement claim");
+}
+
 // ---- geo-block hardening
 {
   const lk = (ip: string) => (ip === "8.8.8.8" ? "US" : ip === "5.2.3.4" ? "RO" : null);

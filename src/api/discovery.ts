@@ -89,7 +89,7 @@ export function llmsTxt(c: X402Cfg, origin: string): string {
     "",
     "Gap fields: `gapBps` is the pool MID vs fair. `executable.sizes` gives the executable buy and sell vs fair at $100 and $1,000 (pool fee and price impact included). `thinPool: true` means one side of the pool is thin, so the mid gap is not a tradable premium.",
     "",
-    "Swap guard: `GET /api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000` answers ok, warn or block before a swap. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill the size; override with okBps and warnBps. Price-quality check only, not investment advice.",
+    "Swap guard: `GET /api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000` answers ok, warn or block before a swap. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill the size; override with okBps and warnBps. Price-quality check only, not investment advice. The result also carries the Proof of Stock issuer / look-alike check (proofofstock.com), reported as returned: unknown means it could not be read, never verified.",
     "",
     "## Paid routes (x402 v2, exact, USDC on Base eip155:8453)",
   ];

@@ -13,6 +13,8 @@
  */
 export const GUARD_DEFAULTS = { okBps: 50, warnBps: 150, staleSec: 180, maxSizeUsd: 100_000, cannotFillImpactBps: 5000 } as const;
 
+import type { PosGate } from "../partners/pos-gate.js";
+
 export type GuardLevel = "info" | "warn" | "block";
 export type GuardVerdict = "ok" | "warn" | "block";
 export interface GuardReason { code: string; level: GuardLevel; text: string }
@@ -33,6 +35,7 @@ export interface GuardInput {
   expectedPrice?: number | null; maxSlippageBps?: number | null;
   okBps?: number | null; warnBps?: number | null;
   timestamp?: string | null;
+  pos?: PosGate | null;
 }
 
 const r1 = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10) / 10);
@@ -70,6 +73,20 @@ export function evaluateGuard(i: GuardInput) {
   if (i.paused) add("PAUSED", "block", "Token is paused by the issuer.");
   if (i.checks?.verdict === "block" && !i.paused) add("TOKEN_CHECK", "block", i.checks.blockReason ?? "An independent token check failed.");
   if (i.dividendPendingBps != null && i.dividendPendingBps > 0) add("DIVIDEND_PENDING", "warn", `Dividend pending: fair value may read low by about ${i.dividendPendingBps.toFixed(1)} bps until the multiplier updates.`);
+
+  // Proof of Stock issuer / look-alike check: shown as returned; unknown stays unknown and is never treated as verified
+  const pg = i.pos ?? null;
+  if (pg) {
+    const ic = pg.issuerCheck;
+    if (ic.status === "look_alike") add("POS_LOOK_ALIKE", "block", `Proof of Stock: ${ic.detail}.`);
+    else if (ic.status === "not_listed") add("POS_NOT_LISTED", "block", `Proof of Stock: this address is ${ic.detail}.`);
+    else if (ic.status === "listed") add("POS_LISTED", "info", `Proof of Stock: this address is ${ic.detail}.`);
+    else add("POS_UNKNOWN", "info", `Proof of Stock issuer check: unknown (${ic.detail ?? "could not be read"}). Not verified.`);
+    const pb = pg.preBuy;
+    if (pb?.decision === "deny") add("POS_PREBUY_DENY", "warn", `Proof of Stock pre-buy check: deny${pb.failed.length ? ` (failed: ${pb.failed.join(", ")})` : ""}.`);
+    else if (pb?.decision === "allow") add("POS_PREBUY_ALLOW", "info", `Proof of Stock pre-buy check at this size: allow${pb.allowBasis === "partly_unverified" ? " (some rules rest on data the issuer does not publish)" : ""}.`);
+    else if (pb) add("POS_PREBUY_UNKNOWN", "info", `Proof of Stock pre-buy check at this size: unknown${pb.unchecked.length ? ` (could not check: ${pb.unchecked.join(", ")})` : ""}.`);
+  }
 
   // executable price at size
   let costVsFairBps: number | null = null, vsExpectedBps: number | null = null, canFill: boolean | null = null;
@@ -118,6 +135,7 @@ export function evaluateGuard(i: GuardInput) {
       poolMid: r6(i.exec?.midBefore ?? null), priceImpactBps: r1(i.exec?.impactBps ?? null), amountOut: r6(i.exec?.amountOut ?? null),
     } : null,
     pool: i.hasPool ? { address: i.pool ?? null, venue: "Aerodrome Slipstream", feeBps: r1(i.feeBps ?? null), thinPool: !!i.thinPool, note: i.thinPool ? (i.thinReason ?? "thin pool") : "pool liquidity normal at $1k" } : { address: null, venue: null, feeBps: null, thinPool: false, note: "no Aerodrome pool on Base (fair value only)" },
+    proofOfStock: pg ? { source: pg.source, issuerCheck: { status: pg.issuerCheck.status, issuer: pg.issuerCheck.issuer, symbol: pg.issuerCheck.symbol, detail: pg.issuerCheck.detail, passport: pg.issuerCheck.passport, checkedAt: pg.issuerCheck.checkedAt, validUntil: pg.issuerCheck.validUntil }, preBuy: pg.preBuy ? { decision: pg.preBuy.decision, failed: pg.preBuy.failed, unchecked: pg.preBuy.unchecked, validUntil: pg.preBuy.validUntil } : null, preBuyNote: pg.preBuyNote, note: "Reported as returned by proofofstock.com. unknown means it could not be read or decided, not that the token is verified. Not an endorsement." } : null,
     session: i.session ? { phase: i.session.phase, label: i.session.label, marketOpen: i.session.marketOpen } : null,
     thresholds: { okBps: t.okBps, warnBps: t.warnBps, expectedPrice: i.expectedPrice ?? null, maxSlippageBps: i.maxSlippageBps ?? null },
     suggestedLimitPrice: r6(limit),

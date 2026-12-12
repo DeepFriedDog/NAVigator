@@ -23,6 +23,7 @@ import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
 import { pretradeDecision, pretradeMethod } from "../api/pretrade.js";
 import { marketSnapshot } from "../api/snapshot.js";
 import { executableGap } from "../api/executable.js";
+import { pos as posClient } from "../partners/pos-gate.js";
 import { clientIpFrom, countryFrom } from "../api/geo.js";
 import { evaluateGuard, parseGuardArgs, type GuardExec } from "../api/guard.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
@@ -199,6 +200,7 @@ async function runGuard(a: ReturnType<typeof parseGuardArgs>) {
   if (!n) throw Object.assign(new Error(`unknown token ${String(a.token ?? "").slice(0, 42)}; see /api/fair for the covered list`), { status: 400 });
   const hasPool = !n.fairOnly && !!n.pool && !!n.poolMeta;
   let exec: GuardExec | null = null;
+  const posP = posClient.gate(n.token ?? null, a.side, a.sizeUsd); // runs alongside the quote; never throws, 4 s timeout, cached
   if (hasPool) {
     const sn: SwapName = { symbol: n.symbol, pool: n.pool, token: n.token, tickSpacing: n.poolMeta.tickSpacing, tokenDecimals: n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0, paused: n.paused };
     const { decIn } = legs(cfg, sn, a.side);
@@ -217,6 +219,7 @@ async function runGuard(a: ReturnType<typeof parseGuardArgs>) {
   const xg = hasPool ? executableGap(n) : null;
   const corp = corporateOf(n);
   const ses = sessionBadge(snap);
+  const posRes = await posP;
   return evaluateGuard({
     symbol: n.symbol, token: n.token ?? null, side: a.side, sizeUsd: a.sizeUsd, hasPool, pool: n.pool ?? null, feeBps: n.poolMeta ? n.poolMeta.feePips / 100 : null,
     fair: n.fair?.price ?? null, fairSource: n.fair?.source ?? null, fairFlags: n.fair?.flags ?? [], fairLabel: n.fair?.label ?? null,
@@ -226,7 +229,7 @@ async function runGuard(a: ReturnType<typeof parseGuardArgs>) {
     checks: tradeChecks(badgesOf(n), { paused: !!n.paused }), paused: !!n.paused,
     dividendPendingBps: corp?.pendingNow ? (corp.pendingBps ?? null) : null,
     expectedPrice: a.expectedPrice, maxSlippageBps: a.maxSlippageBps, okBps: a.okBps, warnBps: a.warnBps,
-    timestamp: snap.ts ?? new Date(snap.tsMs).toISOString(),
+    timestamp: snap.ts ?? new Date(snap.tsMs).toISOString(), pos: posRes,
   });
 }
 const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
