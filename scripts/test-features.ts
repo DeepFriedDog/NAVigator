@@ -514,4 +514,37 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   const srcTxt = (await import("node:fs")).readFileSync(new URL("../src/dashboard/server.ts", import.meta.url), "utf8");
   ok(!/alerts\?id=/.test(srcTxt) && /manage: `\$\{origin\(req\)\}\/api\/alerts\/\$\{s2\.id\}`/.test(srcTxt), "alerts: manage link points at the JSON view, not the retired /alerts page");
 }
+{ // signed guard reports
+  const { ReportSigner, verifyReport, canonicalJson } = await import("../src/api/report.js");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const kp = generateKeyPairSync("ed25519"), kp2 = generateKeyPairSync("ed25519");
+  const b64 = kp.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
+  const sg = new ReportSigner(b64, "test-key-1");
+  ok(canonicalJson({ b: 1, a: { d: [2, { z: 1, y: null }], c: "x" }, u: undefined }) === '{"a":{"c":"x","d":[2,{"y":null,"z":1}]},"b":1}', "report: canonical JSON sorts keys at every level, drops undefined, no whitespace");
+  const body: any = { verdict: "ok", symbol: "NVDAc", sizeUsd: 1000, reasons: [{ code: "PRICE_VS_FAIR", level: "info", text: "x" }], executable: { avgPx: 127.82803, costVsFairBps: 3.6 }, fairValue: { price: 127.8738 }, paid: true };
+  const s1: any = sg.sign(body);
+  ok(sg.available && s1.report?.alg === "Ed25519" && s1.report.keyId === "test-key-1" && /^[0-9a-f]{64}$/.test(s1.report.sha256) && !!s1.report.sig && !!s1.report.signedAt, "report: signed result carries sha256, sig, keyId, signedAt, alg");
+  ok(verifyReport(s1, kp.publicKey).ok, "report: signature verifies with the public key");
+  ok(verifyReport(JSON.parse(JSON.stringify(s1)), (sg.publicDoc("https://o.test") as any).publicKey.value).ok && verifyReport(JSON.parse(JSON.stringify(s1)), (sg.publicDoc("https://o.test") as any).spki.value).ok, "report: verifies after a JSON round trip, with the published raw and SPKI keys");
+  const t = (f: (o: any) => void) => { const o = JSON.parse(JSON.stringify(s1)); f(o); return verifyReport(o, kp.publicKey); };
+  ok(!t((o) => { o.verdict = "block"; }).ok && /changed after signing/.test(t((o) => { o.verdict = "block"; }).reason ?? ""), "tamper: changing the verdict fails");
+  ok(!t((o) => { o.executable.costVsFairBps = 0.1; }).ok && !t((o) => { o.reasons[0].text = "y"; }).ok && !t((o) => { delete o.fairValue; }).ok && !t((o) => { o.extra = 1; }).ok, "tamper: nested value, reason text, removed and added fields all fail");
+  ok(!t((o) => { o.report.signedAt = "2020-01-01T00:00:00.000Z"; }).ok && !t((o) => { o.report.keyId = "other"; }).ok, "tamper: signedAt and keyId are covered by the signature");
+  const re = JSON.parse(JSON.stringify(s1)); re.report.sha256 = (verifyReport as any) && sg.sign({ ...body, verdict: "block" }).report!.sha256;
+  ok(!verifyReport(re, kp.publicKey).ok, "tamper: swapping in another digest fails");
+  const o3 = JSON.parse(JSON.stringify(s1)); const { report: r3, ...b3 } = o3; const forged = new ReportSigner(kp2.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"), "test-key-1").sign({ ...b3, verdict: "block" });
+  ok(!verifyReport(forged, kp.publicKey).ok && verifyReport(forged, kp2.publicKey).ok, "tamper: a signature from another key does not verify against ours");
+  ok(!verifyReport({ ...body }, kp.publicKey).ok && !verifyReport({ ...body, report: null }, kp.publicKey).ok, "report: unsigned result is not valid");
+  const none = new ReportSigner(undefined, undefined), junk = new ReportSigner("not-a-key", "k"), noid = new ReportSigner(b64, undefined);
+  const u: any = none.sign(body);
+  ok(!none.available && !junk.available && !noid.available && u.report === null && /not configured/.test(u.reportNote) && u.verdict === "ok" && none.publicDoc("https://o.test") === null, "report: no / bad key or no key id => unsigned with a note, no public doc");
+  ok(!JSON.stringify(sg.publicDoc("https://o.test")).includes(b64) && !JSON.stringify(s1).includes(b64) && JSON.stringify(sg.publicDoc("https://o.test")).includes("rotation"), "report: public doc has no private key material and a rotation note");
+  const ed = new ReportSigner(kp.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"), "k"), rsa = new ReportSigner(generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"), "k");
+  ok(ed.available && !rsa.available, "report: only Ed25519 keys are accepted");
+  const sch = (n: string) => (TOOLS as any[]).find((x) => x.name === n).inputSchema.properties.signed;
+  ok(sch("check_swap")?.type === "boolean" && sch("check_swaps")?.type === "boolean", "report: MCP check_swap / check_swaps have an optional signed param");
+  const srcTxt2 = (await import("node:fs")).readFileSync(new URL("../src/dashboard/server.ts", import.meta.url), "utf8");
+  ok(!/REPORT_SIGNING_KEY\b[^\n]*(console|log|JSON\.stringify)/.test(srcTxt2) && /gate\(X402, req\.headers, resourceUrl, guardPaid/.test(srcTxt2) && srcTxt2.indexOf("451") < srcTxt2.indexOf("signedIf(body, sg)"), "report: key is never logged, gate order and 451 before the signing routes unchanged");
+  ok(paidRoute("/api/x402/guard")?.amount === "2000" && paidRoute("/api/x402/guard/batch")?.amount === "10000", "report: paid prices unchanged");
+}
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);

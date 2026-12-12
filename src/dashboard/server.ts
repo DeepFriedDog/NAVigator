@@ -27,6 +27,7 @@ import { executableGap } from "../api/executable.js";
 import { pos as posClient } from "../partners/pos-gate.js";
 import { clientIpFrom, countryFrom } from "../api/geo.js";
 import { buildExitCurve } from "../api/exit.js";
+import { ReportSigner } from "../api/report.js";
 import { evaluateGuard, parseGuardArgs, parseGuardBatch, summarizeBatch, GUARD_BATCH_MAX, type GuardExec } from "../api/guard.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
@@ -59,6 +60,10 @@ const stats = CODE && SUFFIX ? new AttributionStats(cfg, rpc, CODE, SUFFIX, PERS
 if (stats && process.env.STATS_SCAN !== "0") { const loop = async () => { await stats.sync(); setTimeout(loop, cfg.stats.pollSeconds * 1000); }; loop(); }
 
 const X402 = x402Config();
+// Signed guard reports (opt-in): the Ed25519 private key only ever lives in this environment variable; with no key results stay unsigned.
+const signer = new ReportSigner(process.env.REPORT_SIGNING_KEY, process.env.REPORT_SIGNING_KEY_ID);
+const wantSigned = (v: unknown) => v === true || /^(1|true|yes)$/i.test(String(v ?? ""));
+const signedIf = <T extends object>(body: T, want: boolean) => (want ? signer.sign(body) : body);
 // facilitator health (authenticated GET /supported), refreshed every 30 min while payments are on; status only, never credentials
 let facStatus: FacilitatorStatus | null = null;
 if (X402.payTo) { const chk = () => checkFacilitator(X402).then((st) => { facStatus = st; }).catch(() => {}); chk(); setInterval(chk, 30 * 60_000).unref(); }
@@ -288,6 +293,7 @@ http.createServer(async (req, res) => {
     const dp = url.pathname;
     if (dp === "/openapi.json") return sendX(res, 200, JSON.stringify(openapiDoc(X402, origin(req)), null, 2), { "Cache-Control": "public, max-age=300" });
     if (dp === "/.well-known/x402" || dp === "/.well-known/x402.json") return sendX(res, 200, JSON.stringify(x402Manifest(X402, origin(req)), null, 2), { "Cache-Control": "public, max-age=300" });
+    if (dp === "/.well-known/navigator-report-key.json") { const d = signer.publicDoc(origin(req)); return d ? sendX(res, 200, JSON.stringify(d, null, 2), { "Cache-Control": "public, max-age=300" }) : sendX(res, 404, JSON.stringify({ error: "report signing is not configured on this server" })); }
     if (dp === "/llms.txt") return sendX(res, 200, llmsTxt(X402, origin(req)), { "Cache-Control": "public, max-age=300" }, "text/plain; charset=utf-8");
     if (dp === "/mcp") {
       // Streamable HTTP: a GET that asks for an SSE stream gets 405 (stateless server, never streams); any other GET/HEAD gets a small info body.
@@ -377,6 +383,7 @@ http.createServer(async (req, res) => {
     const g = await gate(X402, req.headers, resourceUrl, batchPaid || over("guardb:" + ip, 2));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     // validated after the gate so an unpaid discovery probe gets the 402; a paid call with bad input is never settled
+    const sg = wantSigned(url.searchParams.get("signed"));
     const b = parseGuardBatch((k) => url.searchParams.get(k));
     if (b.error) return sendX(res, 400, JSON.stringify({ error: b.error, hint: "/api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500&sizeUsd=1000" }));
     if (!liveSnap()) return sendX(res, 503, JSON.stringify({ error: "live fair value not ready yet; try again in a few seconds" }));
@@ -385,9 +392,9 @@ http.createServer(async (req, res) => {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
       try { treasury?.noteSettled(st.response, Number(X402_ROUTE_AMOUNT.guardBatch) / 1e6); } catch { }
-      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+      return sendX(res, 200, JSON.stringify(signedIf({ ...body, paid: true }, sg)), { "PAYMENT-RESPONSE": st.header! });
     }
-    return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
+    return sendX(res, 200, JSON.stringify(signedIf(body, sg)), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
   if (url.pathname === "/api/guard/exit-curve") {
     if (over("exit:" + ip, 6) || over("exit:all", 90)) return sendX(res, 429, JSON.stringify({ error: "rate limited: exit curve is 6 requests per minute (each runs several on-chain quotes)" }));
@@ -402,6 +409,7 @@ http.createServer(async (req, res) => {
     const g = await gate(X402, req.headers, resourceUrl, guardPaid || over("guard:" + ip, 10));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     // validated after the gate so an unpaid discovery probe gets the 402; a paid call with bad input is never settled
+    const sg = wantSigned(url.searchParams.get("signed"));
     const a = parseGuardArgs((k) => url.searchParams.get(k));
     if (a.error) return sendX(res, 400, JSON.stringify({ error: a.error, hint: "/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000" }));
     let body: any;
@@ -410,9 +418,9 @@ http.createServer(async (req, res) => {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
       try { treasury?.noteSettled(st.response, Number(X402_ROUTE_AMOUNT.guard) / 1e6); } catch { }
-      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+      return sendX(res, 200, JSON.stringify(signedIf({ ...body, paid: true }, sg)), { "PAYMENT-RESPONSE": st.header! });
     }
-    return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
+    return sendX(res, 200, JSON.stringify(signedIf(body, sg)), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
   const checkPaid = url.pathname === "/api/x402/check" || url.pathname.startsWith("/api/x402/check/");
   const checkFree = url.pathname === "/api/check" || url.pathname.startsWith("/api/check/");
@@ -493,8 +501,8 @@ http.createServer(async (req, res) => {
     const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, ext: {
       quote: async (a: any) => { const u = new URL(o + "/api/swap/quote"); u.searchParams.set("symbol", a.symbol); u.searchParams.set("side", a.side === "sell" ? "sell" : "buy"); u.searchParams.set("amount", String(a.amount)); const q = (await swapQuote(u)).body; return { symbol: q.symbol, side: q.side, fair: q.fair, avgPx: q.quote.avgPx, amountOut: q.quote.amountOutHuman, net: q.net, session: q.session, checks: q.checks, swapUrl: `${o}/swap?symbol=${encodeURIComponent(q.symbol)}&side=${q.side}&amount=${encodeURIComponent(String(a.amount))}` }; },
       checks: (n: any) => tradeChecks(badgesOf(n), { paused: !!n.paused }),
-      guardBatch: async (args: any) => { const b = parseGuardBatch((k) => (k === "tokens" && Array.isArray(args?.tokens) ? args.tokens.join(",") : args?.[k])); if (b.error) throw new Error(b.error); return runGuardBatch(b.items); },
-      guard: async (args: any) => { const a = parseGuardArgs((k) => args?.[k]); if (a.error) throw new Error(a.error); return runGuard(a); },
+      guardBatch: async (args: any) => { const b = parseGuardBatch((k) => (k === "tokens" && Array.isArray(args?.tokens) ? args.tokens.join(",") : args?.[k])); if (b.error) throw new Error(b.error); return signedIf(await runGuardBatch(b.items), wantSigned(args?.signed)); },
+      guard: async (args: any) => { const a = parseGuardArgs((k) => args?.[k]); if (a.error) throw new Error(a.error); return signedIf(await runGuard(a), wantSigned(args?.signed)); },
       exitCurve: async (args: any) => { if (over("exit:" + ip, 6) || over("exit:all", 90)) throw new Error("rate limited: exit curve is 6 calls per minute"); const a = parseExitArgs((k) => args?.[k === "token" ? "token" : k] ?? (k === "token" ? args?.symbol : undefined)); if (a.error) throw new Error(a.error); return runExitCurve(a); },
       session: () => sessionBadge(current().snap),
       afterHours: (days: number) => { const { snap } = current(); const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows])); const ps: any = paper.summary(); const b = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days }); return { ...b, fills: { ...b.fills, rows: b.fills.rows.slice(0, 10) }, now: b.now.slice(0, 10), pools: b.pools.slice(0, 10) }; },

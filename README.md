@@ -6,7 +6,7 @@ NAVigator provides liquidity to **Coinbase tokenized-stock (B20) pools on Aerodr
 
 > **Not available to US persons.** The app returns HTTP 451 to the US and its territories (PR, GU, VI, AS, MP, UM), using an offline IP-to-country lookup on the first `X-Forwarded-For` address. Live demo: https://navigator-stocks.up.railway.app
 >
-> Exceptions that carry no market data: `/openapi.json`, `/.well-known/x402`, `/llms.txt`, a `GET`/`HEAD` info reply on `/mcp`, and the MCP handshake and listings (`initialize`, `ping`, `tools/list`, `resources/list`, `prompts/list`) so directories and clients can discover the service. Every data route and `tools/call` still answer 451 from the US. On a paid route (`/api/x402/...`), an unpaid request from the US gets the normal 402 challenge (price and payment requirements only, no data), so directories can verify the paywall. A request from the US that carries a payment header (`PAYMENT-SIGNATURE` or legacy `X-PAYMENT`) still gets 451, before anything is verified or settled.
+> Exceptions that carry no market data: `/openapi.json`, `/.well-known/x402`, `/.well-known/navigator-report-key.json`, `/llms.txt`, a `GET`/`HEAD` info reply on `/mcp`, and the MCP handshake and listings (`initialize`, `ping`, `tools/list`, `resources/list`, `prompts/list`) so directories and clients can discover the service. Every data route and `tools/call` still answer 451 from the US. On a paid route (`/api/x402/...`), an unpaid request from the US gets the normal 402 challenge (price and payment requirements only, no data), so directories can verify the paywall. A request from the US that carries a payment header (`PAYMENT-SIGNATURE` or legacy `X-PAYMENT`) still gets 451, before anything is verified or settled.
 
 ## Status: phase 1 (read-only)
 This phase places no orders, holds no keys, moves no funds and sends no transactions. It contains:
@@ -131,6 +131,45 @@ One fair value (Hyperliquid HIP-3 perp x Coinbase share multiplier vs the Aerodr
 | `skills/navigator/` | Bankr skill (`SKILL.md` + `catalog.json`): `install the navigator skill from https://github.com/DeepFriedDog/NAVigator/tree/main/skills/navigator` |
 
 **x402 pay-per-call** (`src/api/x402.ts`) follows the [x402 v2 spec](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md): `exact` scheme, USDC (EIP-3009) on Base, base64 `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` / `PAYMENT-RESPONSE` headers, facilitator `/verify` before the response and `/settle` after. The server never holds a key. **Live on Base mainnet**: paid routes are `GET /api/x402/fair/{symbol}` ($0.001), `GET /api/x402/check/{symbol}` ($0.005), `GET /api/x402/snapshot` ($0.01) and `GET /api/x402/afterhours` ($0.005), USDC via x402, treasury `X402_PAY_TO`. Free hooks: `/api/fair` (10/min/IP then 402), `/api/check/{symbol}` (2/min/IP then 402), `/api/afterhours`. 402 responses on paid routes include Agentic Market `extensions.bazaar` metadata. Settlement goes through the official [CDP facilitator](https://docs.cdp.coinbase.com/x402/welcome) (`https://api.cdp.coinbase.com/platform/v2/x402`), authenticated with a fresh 120 s JWT per request signed from `CDP_API_KEY_ID` / `CDP_API_KEY_SECRET` (`src/api/cdp-auth.ts`, same JWT as `@coinbase/cdp-sdk`, no SDK dependency). `/api/x402` shows the facilitator health check (authenticated `GET /supported`). Config: `X402_PAY_TO` (treasury; unset = payments off, free tier 30 calls/min/IP), `CDP_API_KEY_ID` + `CDP_API_KEY_SECRET` (server env only, never in git), optional `X402_FACILITATOR_URL` / `X402_FACILITATOR_HEADERS` for another facilitator. Test on Base Sepolia with `X402_NETWORK=eip155:84532`; `npx tsx scripts/cdp-supported-check.ts` checks CDP auth without printing credentials.
+
+## Signed guard reports (opt-in)
+
+Add `signed=1` to `GET /api/guard`, `/api/guard/batch`, `/api/x402/guard` or `/api/x402/guard/batch` (MCP: `signed: true` on `check_swap` / `check_swaps`) and the result carries `report: { sha256, sig, keyId, signedAt, alg }`. It proves NAVigator produced exactly this answer at `signedAt`; it is not investment advice and says nothing about later prices. Prices and the 451 / 402 flow are unchanged. Without a key on the server the result is returned unsigned with `report: null` and a `reportNote`.
+
+- **Signs**: SHA-256 of the canonical JSON of the result with `report = { keyId, signedAt, alg }` (`sha256` and `sig` removed); Ed25519 over the 32 digest bytes. Canonical JSON = object keys sorted at every level, no whitespace, numbers and strings as `JSON.stringify` writes them.
+- **Public key**: `/.well-known/navigator-report-key.json` (key id, raw and SPKI public key, rotation note). The private key exists only as the `REPORT_SIGNING_KEY` environment variable (PKCS8 DER, base64) with `REPORT_SIGNING_KEY_ID`; it is never in the repo.
+- **Rotation**: a new key gets a new `keyId` and its public key is published at the same URL; keep the public key you verified a report against.
+
+Verify (Node 20+):
+
+```js
+import { createHash, createPublicKey, verify } from "node:crypto";
+const B = "https://navigator-stocks.up.railway.app";
+const canon = (v) => v === null || typeof v !== "object" ? JSON.stringify(v)
+  : Array.isArray(v) ? "[" + v.map(canon).join(",") + "]"
+  : "{" + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ":" + canon(v[k])).join(",") + "}";
+const key = await (await fetch(`${B}/.well-known/navigator-report-key.json`)).json();
+const res = await (await fetch(`${B}/api/guard?token=NVDAc&side=sell&sizeUsd=1000&signed=1`)).json();
+const { sha256, sig, ...meta } = res.report, { report, ...body } = res;
+const digest = createHash("sha256").update(canon({ ...body, report: meta })).digest();
+const pub = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.publicKey.value }, format: "jwk" });
+console.log(digest.toString("hex") === sha256 && verify(null, digest, pub, Buffer.from(sig, "base64")) ? "valid" : "INVALID");
+```
+
+Verify (Python, `pip install cryptography`; numbers written in exponent form such as `1e-7` would need JavaScript-style formatting, which NAVigator's price fields do not use):
+
+```python
+import base64, hashlib, json, urllib.request
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+B = "https://navigator-stocks.up.railway.app"
+get = lambda p: json.load(urllib.request.urlopen(B + p))
+key, res = get("/.well-known/navigator-report-key.json"), get("/api/guard?token=NVDAc&side=sell&sizeUsd=1000&signed=1")
+meta = {k: v for k, v in res["report"].items() if k not in ("sha256", "sig")}
+doc = {**{k: v for k, v in res.items() if k != "report"}, "report": meta}
+digest = hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).digest()
+x = key["publicKey"]["value"]; pub = Ed25519PublicKey.from_public_bytes(base64.urlsafe_b64decode(x + "=" * (-len(x) % 4)))
+assert digest.hex() == res["report"]["sha256"]; pub.verify(base64.b64decode(res["report"]["sig"]), digest); print("valid")
+```
 
 ## Net edge and paper trading (no real money)
 

@@ -54,6 +54,8 @@ Every stock at once, to find the cheapest: `curl -s https://navigator-stocks.up.
 
 Exit curve: `GET /api/guard/exit-curve?token=NVDAc&side=sell` (free, 6/min per IP; MCP tool `get_exit_curve`) returns `curve[]` (executable `avgPx`, `costVsFairBps`, `priceImpactBps`, `level` at $100, $1k, $10k and $50k) and `maxSizeWithinOk` (the largest tested size within the ok threshold, bracketed, not exact). Each guard result also carries `navCheck`: fair and executable price vs the official NAV, and whether a NAV hold is expected (US market closed) or looks stale.
 
+Signed reports: add `signed=1` (MCP: `signed: true`) to the guard or batch guard to get `report` {sha256, sig, keyId, signedAt, alg}: an Ed25519 signature over the SHA-256 of the canonical JSON (sorted keys, no whitespace) of the result, public key at `/.well-known/navigator-report-key.json`. It proves what NAVigator answered and when; it is not advice. Unsigned with a `reportNote` if the server has no key. Verify snippets are in the README.
+
 Batch: `GET /api/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500&sizeUsd=1000` (free, 2/min per IP; paid twin `GET /api/x402/guard/batch`, $0.01 USDC; MCP tool `check_swaps`) checks up to 10 swaps (items `TOKEN[:buy|sell][:usd]`) in one call and returns `counts` {ok, warn, block, error} plus one guard result per item. Proof of Stock's issuer check is included per item; its per-swap pre-buy check is not (use the single guard for that).
 
 ## Before you recommend a trade
