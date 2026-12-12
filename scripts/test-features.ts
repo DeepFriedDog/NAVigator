@@ -465,4 +465,53 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   const svg = badgeSvg("<x>", row(5, 0), o); ok(svg.startsWith("<svg") && !svg.includes("<x>") && svg.includes("&lt;x&gt;"), "badge: SVG escapes input");
   const em = embedHtml("NVDAc", row(5, 0), o, "https://o.test"); ok(em.includes("not investment advice") && em.includes("https://o.test/?token=NVDAc"), "embed: card has disclaimer and guard link");
 }
+{ // tool descriptions / annotations, exit curve, NAV cross-check, alerts manage link
+  const { handleMcpAsync } = await import("../src/api/mcp.js");
+  const { buildExitCurve } = await import("../src/api/exit.js");
+  const { navCrossCheck } = await import("../src/api/guard.js");
+  ok(TOOLS.every((t: any) => t.annotations?.readOnlyHint === true && t.annotations?.idempotentHint === true && t.annotations?.destructiveHint === false && typeof t.annotations?.openWorldHint === "boolean"), "tools: every tool has read-only, idempotent, non-destructive and open-world hints");
+  ok(TOOLS.every((t: any) => t.outputSchema?.type === "object"), "tools: every tool has an outputSchema");
+  ok(TOOLS.every((t: any) => /^Use /.test(t.description)), "tools: every description opens with when to use it");
+  const byName: any = Object.fromEntries(TOOLS.map((t: any) => [t.name, t]));
+  ok(/check_swaps/.test(byName.check_swap.description) && /get_exit_curve/.test(byName.check_swap.description) && /get_net_quote/.test(byName.check_swap.description) && /check_swap/.test(byName.get_gap.description) && /check_swap/.test(byName.get_trade_checks.description), "tools: overlapping tools name their alternatives");
+  ok(byName.check_swap.description.length < 520, "tools: check_swap description is short");
+  ok(["get_swap_link", "get_net_quote", "check_swap"].every((n) => !!byName[n].inputSchema.properties.side.description) && !!byName.check_swaps.inputSchema.properties.okBps.description && !!byName.check_swaps.inputSchema.properties.warnBps.description, "tools: side, okBps and warnBps have descriptions");
+  ok(!!byName.get_exit_curve && byName.get_exit_curve.inputSchema.required.includes("token"), "tools: get_exit_curve listed");
+  // exit curve (pure, injected quoter): cost grows with size
+  const fair = 100, mkQ = (fill = true) => async (usd: number) => { const imp = 2 + usd / 100; return { avgPx: fill || usd < 50000 ? fair * (1 - imp / 1e4) : null, midBefore: fair, impactBps: imp, amountOut: 1 }; };
+  const ec = await buildExitCurve({ symbol: "NVDAc", token: "0xabc", side: "sell", fair, fairSource: "HL_MID", quoteAt: mkQ() });
+  ok(ec.curve.map((p) => p.usd).join() === "100,1000,10000,50000", "exit: sizes are $100 / $1k / $10k / $50k");
+  ok(Math.abs(ec.curve[0].costVsFairBps! - 3) < 0.2 && ec.curve[0].level === "ok" && ec.curve[2].level === "warn" && ec.curve[3].level === "block", "exit: cost and level per size (+ = worse than fair)");
+  ok(ec.maxSizeWithinOk.basis === "bracketed" && ec.maxSizeWithinOk.usd! >= 3200 && ec.maxSizeWithinOk.usd! <= 4800 && ec.maxSizeWithinOk.firstOutsideOkUsd! > 4800 && ec.refinement.length === 3, "exit: largest ok size is bracketed by refinement quotes");
+  const ec2 = await buildExitCurve({ symbol: "X", token: null, side: "sell", fair, fairSource: "HL_MID", quoteAt: mkQ(), okBps: 400, warnBps: 900 });
+  ok(ec2.maxSizeWithinOk.basis === "bracketed" && ec2.thresholds.okBps === 400, "exit: okBps override moves the bracket");
+  const ec3 = await buildExitCurve({ symbol: "X", token: null, side: "sell", fair, fairSource: null, quoteAt: async (usd) => ({ avgPx: fair * (1 - 1 / 1e4), midBefore: fair, impactBps: 1, amountOut: 1 }) });
+  ok(ec3.maxSizeWithinOk.basis === "at_least_tested_max" && ec3.maxSizeWithinOk.usd === 50000 && ec3.refinement.length === 0, "exit: deep pool stays ok up to the tested maximum");
+  const ec4 = await buildExitCurve({ symbol: "X", token: null, side: "buy", fair, fairSource: null, quoteAt: async () => ({ avgPx: fair * 1.02, midBefore: fair, impactBps: 200, amountOut: 1 }) });
+  ok(ec4.maxSizeWithinOk.basis === "below_smallest_tested" && ec4.maxSizeWithinOk.usd === null && ec4.curve.every((p) => p.level === "block"), "exit: buy side sign and 'already outside ok' case");
+  const ec5 = await buildExitCurve({ symbol: "X", token: null, side: "sell", fair, fairSource: null, quoteAt: mkQ(false) });
+  ok(ec5.curve[3].canFill === false && ec5.curve[3].avgPx === null, "exit: a size the pool cannot fill is flagged");
+  const exitCtx: any = { snap: () => ({ names: [] }), origin: "https://o.test", corporate: () => null, badges: () => ({}), ext: { exitCurve: async (a: any) => ({ symbol: a.token, curve: [], maxSizeWithinOk: {} }), quote: async () => ({}), checks: () => ({}), session: () => ({}), afterHours: () => ({}), proof: () => ({}) } };
+  const er: any = await handleMcpAsync({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "get_exit_curve", arguments: { symbol: "NVDAc" } } }, exitCtx);
+  ok(er.json.result.structuredContent.symbol === "NVDAc" && er.json.result.isError === false, "exit: MCP get_exit_curve routes to the exit curve (symbol accepted as token)");
+  // NAV cross-check
+  const nb: GuardInput = { symbol: "NVDAc", token: "0xabc", side: "sell", sizeUsd: 1000, hasPool: true, fair: 100, fairSource: "HL_MID", fairFlags: [], snapAgeSec: 5, session: { phase: "open", label: "US market open", marketOpen: true }, exec: { avgPx: 99.95, midBefore: 100, impactBps: 5, amountOut: 1 } };
+  const cls = { phase: "closed", label: "US market closed (weekend)", marketOpen: false };
+  ok(evaluateGuard(nb).navCheck === null, "nav: no NAV input => no navCheck (unchanged output shape otherwise)");
+  const n1 = evaluateGuard({ ...nb, session: cls, fairFlags: ["NAV_HELD"], nav: { price: 100.1, source: "chainlink", ageSec: 56966, fresh: false } });
+  ok(n1.navCheck!.status === "held_expected" && n1.navCheck!.expectedHold === true && /expected behaviour/.test(n1.navCheck!.explanation) && Math.abs(n1.navCheck!.fairVsNavBps! + 10) < 0.2 && n1.navCheck!.executableVsNavBps! < n1.navCheck!.fairVsNavBps! + 1 && n1.verdict === "warn", "nav: closed market hold is expected (and the price verdict is unchanged)");
+  const n2 = evaluateGuard({ ...nb, nav: { price: 100, source: "chainlink", ageSec: 7200, fresh: false } });
+  ok(n2.navCheck!.status === "stale_unexpected" && n2.navCheck!.expectedHold === false && n2.reasons.some((r) => r.code === "NAV_STALE" && r.level === "info") && n2.verdict === "ok", "nav: market open and NAV not current => flagged stale, informational only");
+  const n3 = evaluateGuard({ ...nb, session: cls, fairFlags: ["NAV_HELD"], nav: { price: 100, source: "chainlink", ageSec: 10 * 86400, fresh: false } });
+  ok(n3.navCheck!.status === "stale_unexpected" && /may be stale/.test(n3.navCheck!.explanation), "nav: a hold far longer than a weekend is flagged");
+  const n4 = evaluateGuard({ ...nb, nav: null });
+  ok(n4.navCheck!.status === "unknown" && n4.navCheck!.navPrice === null && /Not verified/.test(n4.navCheck!.explanation) && n4.reasons.some((r) => r.code === "NAV_UNKNOWN") && n4.verdict === "ok", "nav: missing NAV shows as unknown / Not verified");
+  ok(evaluateGuard({ ...nb, nav: { price: 100, source: "chainlink", ageSec: 30, fresh: true } }).navCheck!.status === "ok" && evaluateGuard({ ...nb, fairFlags: ["NAV_HL_DIVERGE"], nav: { price: 101, source: "chainlink", ageSec: 30, fresh: true } }).navCheck!.status === "diverged", "nav: current NAV is ok; divergence is reported");
+  const n5 = navCrossCheck({ nav: { price: 100, source: "chainlink", ageSec: 3000, fresh: false }, fair: 100, avgPx: 100, session: { phase: "off-hours", label: "US off-hours", marketOpen: false }, flags: [] });
+  ok(n5.status === "held_expected" && n5.expectedMaxHoldSec === 20 * 3600, "nav: weeknight off-hours hold is expected within its bound");
+  ok(navCrossCheck({ nav: { price: 100, source: "chainlink", ageSec: 3000, fresh: false }, fair: 100, avgPx: 100, session: null, flags: [] }).status === "unknown", "nav: unknown session => not judged");
+  // alerts sign-up: the manage link must not point at the retired /alerts page
+  const srcTxt = (await import("node:fs")).readFileSync(new URL("../src/dashboard/server.ts", import.meta.url), "utf8");
+  ok(!/alerts\?id=/.test(srcTxt) && /manage: `\$\{origin\(req\)\}\/api\/alerts\/\$\{s2\.id\}`/.test(srcTxt), "alerts: manage link points at the JSON view, not the retired /alerts page");
+}
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);

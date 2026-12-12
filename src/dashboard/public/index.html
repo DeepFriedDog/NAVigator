@@ -184,7 +184,7 @@ async function developers() {
   const usdc = (a) => "$" + (Number(a) / 1e6).toString();
   let paid = [];
   try { const m = await fetch("/.well-known/x402").then(r => r.json()); paid = (m.resources || []).map(r => ({ path: new URL(r.resource).pathname.replace(/\/NVDAc$/, "/{symbol}"), price: usdc(r.accepts?.[0]?.amount) })); } catch { }
-  const free = [["POST /mcp", "free · 11 tools incl. check_swap(s)"], ["GET /api/guard", "free · 10/min, then 402"], ["GET /api/guard/batch", "free · 2/min, then 402"], ["GET /badge/{symbol}.svg", "free · embeddable"], ["GET /api/fair/{symbol}", "free tier, then 402"]];
+  const free = [["POST /mcp", "free · 12 tools incl. check_swap(s), get_exit_curve"], ["GET /api/guard", "free · 10/min, then 402"], ["GET /api/guard/batch", "free · 2/min, then 402"], ["GET /api/guard/exit-curve", "free · 6/min"], ["GET /badge/{symbol}.svg", "free · embeddable"], ["GET /api/fair/{symbol}", "free tier, then 402"]];
   $("eps").innerHTML = `<tbody>${paid.map(p => `<tr><td><code>GET ${esc(p.path)}</code></td><td>${p.price} USDC</td></tr>`).join("")}${free.map(f => `<tr><td><code>${f[0]}</code></td><td>${f[1]}</td></tr>`).join("")}</tbody>`;
   try {
     const c = await fetch("/api/paid-calls").then(r => r.json());

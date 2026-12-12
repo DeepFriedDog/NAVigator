@@ -1,6 +1,6 @@
 {
   "name": "navigator-stocks",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Fair-value LP agent for Coinbase tokenized stocks on Aerodrome (Base), hedged with Hyperliquid HIP-3 perps. Base Stocks Maxxing hackathon.",

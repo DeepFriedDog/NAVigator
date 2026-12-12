@@ -26,6 +26,7 @@ import { marketSnapshot } from "../api/snapshot.js";
 import { executableGap } from "../api/executable.js";
 import { pos as posClient } from "../partners/pos-gate.js";
 import { clientIpFrom, countryFrom } from "../api/geo.js";
+import { buildExitCurve } from "../api/exit.js";
 import { evaluateGuard, parseGuardArgs, parseGuardBatch, summarizeBatch, GUARD_BATCH_MAX, type GuardExec } from "../api/guard.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
 import { handleMcpAsync, TOOLS } from "../api/mcp.js";
@@ -194,6 +195,51 @@ async function swapQuote(url: URL) {
   return { n, side, amountInRaw, q, slip, mo, owner, wallet, body: { symbol: n.symbol, side, pool: n.pool, router: cfg.swap.router, fair: n.fair, fairSource: n.fairSource, dexMid: q.midBefore, dexVsFairBps: n.fair ? ((n.dexMid - n.fair) / n.fair) * 1e4 : null, snapshotTs: n.snapTs, quote: q, costVsFairBps: vsFair, priceImpactBps: impact, slippageBps: slip, amountOutMin: mo.toString(), amountOutMinHuman: fromRaw(mo, legs(cfg, n, side).decOut), wallet, net, session: closed, checks, swapsEnabled: !!SUFFIX } };
 }
 /** Swap guard: live exact quote at the requested USD size + fair value, data-quality flags and token checks -> ok / warn / block. */
+/** On-chain Aerodrome quote at a USD size -> executable price. basisPx converts a sell's USD size to tokens. Throws status 503 unless the pool simply cannot fill. */
+async function execAt(n: any, side: "buy" | "sell", usd: number, basisPx: number | null): Promise<GuardExec> {
+  const sn: SwapName = { symbol: n.symbol, pool: n.pool, token: n.token, tickSpacing: n.poolMeta.tickSpacing, tokenDecimals: n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0, paused: n.paused };
+  const { decIn } = legs(cfg, sn, side);
+  const human = side === "buy" ? usd : usd / (basisPx || NaN);
+  try {
+    if (!(human > 0) || !Number.isFinite(human)) throw new Error("no pool price to size the sell");
+    const q = await quote(rpc, cfg, sn, side, toRaw(human.toFixed(Math.min(decIn, 18)), decIn));
+    const impact = (side === "buy" ? (q.avgPx - q.midBefore) / q.midBefore : (q.midBefore - q.avgPx) / q.midBefore) * 1e4;
+    return { avgPx: q.amountOutHuman > 0 ? q.avgPx : null, midBefore: q.midBefore, impactBps: impact, amountOut: q.amountOutHuman };
+  } catch (e: any) {
+    const msg = String(e?.shortMessage ?? e?.message ?? e);
+    if (!/revert|liquidity|SPL|no pool price/i.test(msg)) throw Object.assign(new Error("executable quote unavailable right now; try again"), { status: 503 });
+    return { avgPx: null, midBefore: n.dexMid ?? null, impactBps: null, amountOut: null, error: "quote reverted" };
+  }
+}
+/** Exit-curve quotes are cached for a few seconds (and de-duplicated while in flight) so repeated calls do not multiply RPC load. */
+const EXEC_CACHE_MS = 15_000;
+const execCache = new Map<string, { t: number; p: Promise<GuardExec> }>();
+function execAtCached(n: any, side: "buy" | "sell", usd: number, basisPx: number | null): Promise<GuardExec> {
+  const now = Date.now(), key = `${n.symbol}|${side}|${usd}`;
+  const hit = execCache.get(key);
+  if (hit && now - hit.t < EXEC_CACHE_MS) return hit.p;
+  if (execCache.size > 400) execCache.clear();
+  const p = execAt(n, side, usd, basisPx);
+  execCache.set(key, { t: now, p });
+  p.catch(() => { if (execCache.get(key)?.p === p) execCache.delete(key); });
+  return p;
+}
+async function runExitCurve(a: { token: string | null; side: "buy" | "sell"; okBps: number | null; warnBps: number | null }) {
+  const { snap, source } = current();
+  if (!snap || source.startsWith("bundled")) throw Object.assign(new Error("live fair value not ready yet; try again in a few seconds"), { status: 503 });
+  const n = findName(snap, a.token);
+  if (!n) throw Object.assign(new Error(`unknown token ${String(a.token ?? "").slice(0, 42)}; see /api/fair for the covered list`), { status: 400 });
+  if (n.fairOnly || !n.pool || !n.poolMeta) throw Object.assign(new Error(`${n.symbol} has no Aerodrome pool on Base: fair value only, so there is no exit curve`), { status: 400 });
+  const fair: number | null = n.fair?.price ?? null;
+  if (!(fair && fair > 0)) throw Object.assign(new Error("no fair value for this token right now, so the exit curve cannot be priced"), { status: 503 });
+  const ses = sessionBadge(snap);
+  return buildExitCurve({ symbol: n.symbol, token: n.token ?? null, side: a.side, fair, fairSource: n.fair?.source ?? null, okBps: a.okBps, warnBps: a.warnBps,
+    quoteAt: (usd) => execAtCached(n, a.side, usd, fair), session: { phase: ses.phase, label: ses.label, marketOpen: ses.marketOpen } });
+}
+function parseExitArgs(get: (k: string) => string | number | null | undefined) {
+  const r = parseGuardArgs((k) => (k === "side" ? (get("side") ?? "sell") : k === "sizeUsd" || k === "size" || k === "amountUsd" ? null : get(k)));
+  return { token: r.token, side: r.side, okBps: r.okBps, warnBps: r.warnBps, error: r.error };
+}
 async function runGuard(a: ReturnType<typeof parseGuardArgs>, opts: { preBuy?: boolean } = {}) {
   const { snap, source } = current();
   if (!snap || source.startsWith("bundled")) throw Object.assign(new Error("live fair value not ready yet; try again in a few seconds"), { status: 503 });
@@ -202,21 +248,7 @@ async function runGuard(a: ReturnType<typeof parseGuardArgs>, opts: { preBuy?: b
   const hasPool = !n.fairOnly && !!n.pool && !!n.poolMeta;
   let exec: GuardExec | null = null;
   const posP = posClient.gate(n.token ?? null, a.side, a.sizeUsd, opts); // runs alongside the quote; never throws, 4 s timeout, cached
-  if (hasPool) {
-    const sn: SwapName = { symbol: n.symbol, pool: n.pool, token: n.token, tickSpacing: n.poolMeta.tickSpacing, tokenDecimals: n.poolMeta.stockIsToken1 ? n.poolMeta.dec1 : n.poolMeta.dec0, paused: n.paused };
-    const { decIn } = legs(cfg, sn, a.side);
-    const human = a.side === "buy" ? a.sizeUsd : a.sizeUsd / (n.dexMid || NaN);
-    try {
-      if (!(human > 0) || !Number.isFinite(human)) throw new Error("no pool price to size the sell");
-      const q = await quote(rpc, cfg, sn, a.side, toRaw(human.toFixed(Math.min(decIn, 18)), decIn));
-      const impact = (a.side === "buy" ? (q.avgPx - q.midBefore) / q.midBefore : (q.midBefore - q.avgPx) / q.midBefore) * 1e4;
-      exec = { avgPx: q.amountOutHuman > 0 ? q.avgPx : null, midBefore: q.midBefore, impactBps: impact, amountOut: q.amountOutHuman };
-    } catch (e: any) {
-      const msg = String(e?.shortMessage ?? e?.message ?? e);
-      if (!/revert|liquidity|SPL|no pool price/i.test(msg)) throw Object.assign(new Error("executable quote unavailable right now; try again"), { status: 503 });
-      exec = { avgPx: null, midBefore: n.dexMid ?? null, impactBps: null, amountOut: null, error: "quote reverted" };
-    }
-  }
+  if (hasPool) exec = await execAt(n, a.side, a.sizeUsd, n.dexMid ?? null);
   const xg = hasPool ? executableGap(n) : null;
   const corp = corporateOf(n);
   const ses = sessionBadge(snap);
@@ -231,6 +263,7 @@ async function runGuard(a: ReturnType<typeof parseGuardArgs>, opts: { preBuy?: b
     dividendPendingBps: corp?.pendingNow ? (corp.pendingBps ?? null) : null,
     expectedPrice: a.expectedPrice, maxSlippageBps: a.maxSlippageBps, okBps: a.okBps, warnBps: a.warnBps,
     timestamp: snap.ts ?? new Date(snap.tsMs).toISOString(), pos: posRes,
+    nav: n.nav ? { price: n.nav.price ?? null, source: n.nav.source ?? null, ageSec: n.nav.ageSec ?? null, fresh: !!n.nav.fresh } : null,
   });
 }
 /** Batch guard: one result per item, at most 4 quotes in flight; Proof of Stock issuer checks in one batched call, no per-item pre-buy calls. */
@@ -356,6 +389,12 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
+  if (url.pathname === "/api/guard/exit-curve") {
+    if (over("exit:" + ip, 6) || over("exit:all", 90)) return sendX(res, 429, JSON.stringify({ error: "rate limited: exit curve is 6 requests per minute (each runs several on-chain quotes)" }));
+    const a = parseExitArgs((k) => url.searchParams.get(k));
+    if (a.error) return sendX(res, 400, JSON.stringify({ error: a.error, hint: "/api/guard/exit-curve?token=NVDAc&side=sell" }));
+    try { return sendX(res, 200, JSON.stringify(await runExitCurve(a))); } catch (e: any) { return sendX(res, e?.status ?? 400, JSON.stringify({ error: String(e?.message ?? e).slice(0, 200) })); }
+  }
   const guardPaid = url.pathname === "/api/x402/guard" || url.pathname === "/api/x402/guard/";
   if (guardPaid || url.pathname === "/api/guard") {
     if (guardPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
@@ -456,6 +495,7 @@ http.createServer(async (req, res) => {
       checks: (n: any) => tradeChecks(badgesOf(n), { paused: !!n.paused }),
       guardBatch: async (args: any) => { const b = parseGuardBatch((k) => (k === "tokens" && Array.isArray(args?.tokens) ? args.tokens.join(",") : args?.[k])); if (b.error) throw new Error(b.error); return runGuardBatch(b.items); },
       guard: async (args: any) => { const a = parseGuardArgs((k) => args?.[k]); if (a.error) throw new Error(a.error); return runGuard(a); },
+      exitCurve: async (args: any) => { if (over("exit:" + ip, 6) || over("exit:all", 90)) throw new Error("rate limited: exit curve is 6 calls per minute"); const a = parseExitArgs((k) => args?.[k === "token" ? "token" : k] ?? (k === "token" ? args?.symbol : undefined)); if (a.error) throw new Error(a.error); return runExitCurve(a); },
       session: () => sessionBadge(current().snap),
       afterHours: (days: number) => { const { snap } = current(); const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows])); const ps: any = paper.summary(); const b = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days }); return { ...b, fills: { ...b.fills, rows: b.fills.rows.slice(0, 10) }, now: b.now.slice(0, 10), pools: b.pools.slice(0, 10) }; },
       proof: (tx?: string) => { const all: any[] = fills ? fills.board(1000).fills : []; const rows = all.filter((f) => !tx || f.tx.toLowerCase() === tx.toLowerCase()).slice(0, 10).map((f) => ({ ...proofOf(f), url: `${o}/proof?tx=${f.tx}`, card: `${o}/api/proof/card.png?tx=${f.tx}` })); return { count: rows.length, rows }; },
@@ -469,7 +509,7 @@ http.createServer(async (req, res) => {
     try {
       const b = JSON.parse((await readBody(req, 2048)) || "{}");
       const s2 = alerts.create(String(b.symbol ?? "*"), Number(b.bps), cfg.names.map((x) => x.symbol));
-      return sendX(res, 201, JSON.stringify({ ...s2, feed: `${origin(req)}/alerts/${s2.id}.xml`, json: `${origin(req)}/api/alerts/${s2.id}`, manage: `${origin(req)}/alerts?id=${s2.id}` }));
+      return sendX(res, 201, JSON.stringify({ ...s2, feed: `${origin(req)}/alerts/${s2.id}.xml`, json: `${origin(req)}/api/alerts/${s2.id}`, manage: `${origin(req)}/api/alerts/${s2.id}` }));
     } catch (e: any) { return sendX(res, 400, JSON.stringify({ error: String(e?.message ?? e).slice(0, 160) })); }
   }
   const am = url.pathname.match(/^\/(?:api\/alerts|alerts)\/([0-9a-f]{32})(\.xml)?$/);

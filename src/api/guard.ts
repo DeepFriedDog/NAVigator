@@ -36,7 +36,43 @@ export interface GuardInput {
   okBps?: number | null; warnBps?: number | null;
   timestamp?: string | null;
   pos?: PosGate | null;
+  /** Official NAV (Chainlink via the collector) as read now. Omit to skip the cross-check; null = NAV unavailable. */
+  nav?: GuardNav | null;
 }
+
+export interface GuardNav { price: number | null; source?: string | null; ageSec: number | null; fresh: boolean }
+
+/** How old an official NAV may be before a closed-market hold stops looking expected (heuristic bounds, shown in the output). */
+export const NAV_EXPECTED_HOLD_MAX_SEC = { closed: 5 * 86400, "off-hours": 20 * 3600 } as const;
+export type NavStatus = "ok" | "held_expected" | "stale_unexpected" | "diverged" | "unknown";
+
+const fmtAge = (sec: number) => sec < 5400 ? `${Math.round(sec / 60)} min` : sec < 172800 ? `${(sec / 3600).toFixed(1)} h` : `${(sec / 86400).toFixed(1)} days`;
+
+/** Cross-check of fair value and the executable price against the official NAV, and whether a NAV hold is expected or a stale feed. */
+export function navCrossCheck(i: { nav: GuardNav | null; fair: number | null; avgPx: number | null; session: GuardInput["session"]; flags: string[] }) {
+  const nav = i.nav;
+  const px = nav?.price != null && nav.price > 0 ? nav.price : null;
+  const base = { navPrice: r6(px), source: nav?.source ?? null, ageSec: nav?.ageSec != null ? Math.round(nav.ageSec) : null, fresh: nav ? !!nav.fresh : null,
+    fairVsNavBps: px && i.fair ? r1((i.fair / px - 1) * 1e4) : null, executableVsNavBps: px && i.avgPx ? r1((i.avgPx / px - 1) * 1e4) : null,
+    navHeld: i.flags.includes("NAV_HELD"), expectedHold: null as boolean | null, expectedMaxHoldSec: null as number | null };
+  const src = nav?.source === "chainlink" ? "Chainlink NAV" : "Official NAV";
+  const unknown = (explanation: string) => ({ status: "unknown" as NavStatus, ...base, explanation, convention: NAV_CONVENTION });
+  if (!px) return unknown(`${src} is not available right now. Not verified.`);
+  const ses = i.session;
+  if (i.flags.includes("NAV_HL_DIVERGE")) return { status: "diverged" as NavStatus, ...base, explanation: `${src} is current but disagrees with the perp-based fair value beyond the usual band (${base.fairVsNavBps} bps).`, convention: NAV_CONVENTION };
+  if (!ses) return unknown(`${src} read, but the US market session is unknown, so a hold cannot be judged. Not verified.`);
+  const age = base.ageSec;
+  if (ses.marketOpen) {
+    if (nav!.fresh) return { status: "ok" as NavStatus, ...base, expectedHold: false, explanation: `US market open and ${src} is current${age != null ? ` (${fmtAge(age)} old)` : ""}.`, convention: NAV_CONVENTION };
+    return { status: "stale_unexpected" as NavStatus, ...base, expectedHold: false, explanation: `US market is open but ${src} is not current${age != null ? ` (last update ${fmtAge(age)} ago)` : ""} and is not within the usual band of the perp: the NAV feed looks stale. Fair value comes from the perp, so the price check is not affected.`, convention: NAV_CONVENTION };
+  }
+  const maxHold = ses.phase === "closed" ? NAV_EXPECTED_HOLD_MAX_SEC.closed : NAV_EXPECTED_HOLD_MAX_SEC["off-hours"];
+  if (age == null) return unknown(`${src} read, but its age is not reported, so a hold cannot be judged. Not verified.`);
+  if (age > maxHold) return { status: "stale_unexpected" as NavStatus, ...base, expectedHold: false, expectedMaxHoldSec: maxHold, explanation: `${src} was last updated ${fmtAge(age)} ago, longer than a normal ${ses.phase === "closed" ? "weekend or holiday" : "overnight"} hold (about ${fmtAge(maxHold)}): the NAV feed may be stale. Fair value comes from the perp, so the price check is not affected.`, convention: NAV_CONVENTION };
+  if (nav!.fresh && !base.navHeld) return { status: "ok" as NavStatus, ...base, expectedHold: false, expectedMaxHoldSec: maxHold, explanation: `${ses.label}; ${src} is still updating (${fmtAge(age)} old).`, convention: NAV_CONVENTION };
+  return { status: "held_expected" as NavStatus, ...base, expectedHold: true, expectedMaxHoldSec: maxHold, explanation: `${ses.label}: ${src} holds its last print (${fmtAge(age)} old), which is the expected behaviour while the US market is closed. It is not a stale feed.`, convention: NAV_CONVENTION };
+}
+const NAV_CONVENTION = "fairVsNavBps = fair value vs NAV; executableVsNavBps = executable price vs NAV (both: + = above NAV).";
 
 const r1 = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10) / 10);
 const r6 = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? null : Number(x.toPrecision(8)));
@@ -73,6 +109,14 @@ export function evaluateGuard(i: GuardInput) {
   if (i.paused) add("PAUSED", "block", "Token is paused by the issuer.");
   if (i.checks?.verdict === "block" && !i.paused) add("TOKEN_CHECK", "block", i.checks.blockReason ?? "An independent token check failed.");
   if (i.dividendPendingBps != null && i.dividendPendingBps > 0) add("DIVIDEND_PENDING", "warn", `Dividend pending: fair value may read low by about ${i.dividendPendingBps.toFixed(1)} bps until the multiplier updates.`);
+
+  // official NAV cross-check (informational: fair value comes from the perp, so a held or stale NAV does not change the price verdict)
+  let navCheck: ReturnType<typeof navCrossCheck> | null = null;
+  if (i.nav !== undefined) {
+    navCheck = navCrossCheck({ nav: i.nav, fair, avgPx: i.exec?.avgPx ?? null, session: i.session, flags });
+    if (navCheck.status === "stale_unexpected") add("NAV_STALE", "info", navCheck.explanation);
+    else if (navCheck.status === "unknown") add("NAV_UNKNOWN", "info", navCheck.explanation);
+  }
 
   // Proof of Stock issuer / look-alike check: shown as returned; unknown stays unknown and is never treated as verified
   const pg = i.pos ?? null;
@@ -137,6 +181,7 @@ export function evaluateGuard(i: GuardInput) {
     } : null,
     pool: i.hasPool ? { address: i.pool ?? null, venue: "Aerodrome Slipstream", feeBps: r1(i.feeBps ?? null), thinPool: !!i.thinPool, note: i.thinPool ? (i.thinReason ?? "thin pool") : "pool liquidity normal at $1k" } : { address: null, venue: null, feeBps: null, thinPool: false, note: "no Aerodrome pool on Base (fair value only)" },
     proofOfStock: pg ? { source: pg.source, issuerCheck: { status: pg.issuerCheck.status, issuer: pg.issuerCheck.issuer, symbol: pg.issuerCheck.symbol, detail: pg.issuerCheck.detail, passport: pg.issuerCheck.passport, checkedAt: pg.issuerCheck.checkedAt, validUntil: pg.issuerCheck.validUntil }, preBuy: pg.preBuy ? { decision: pg.preBuy.decision, failed: pg.preBuy.failed, unchecked: pg.preBuy.unchecked, validUntil: pg.preBuy.validUntil } : null, preBuyNote: pg.preBuyNote, note: "Reported as returned by proofofstock.com. unknown means it could not be read or decided, not that the token is verified. Not an endorsement." } : null,
+    navCheck,
     session: i.session ? { phase: i.session.phase, label: i.session.label, marketOpen: i.session.marketOpen } : null,
     thresholds: { okBps: t.okBps, warnBps: t.warnBps, expectedPrice: i.expectedPrice ?? null, maxSlippageBps: i.maxSlippageBps ?? null },
     suggestedLimitPrice: r6(limit),
