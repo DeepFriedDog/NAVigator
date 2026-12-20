@@ -16,7 +16,7 @@ import { readJson } from "../util.js";
 import { builderCode, dataSuffix } from "../attribution/builderCode.js";
 import { buildMintPlan } from "../exec/lp-plan.js";
 import { makeClient } from "../data/aerodrome.js";
-import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, legs, minOut, quote, toRaw, whyReverted, type Side, type SwapName } from "../swap/swap.js";
+import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, legs, minOut, quote, quoteAmountParam, toRaw, whyReverted, type Side, type SwapName } from "../swap/swap.js";
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
 import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
@@ -177,7 +177,7 @@ async function swapQuote(url: URL) {
   const n = swapName(snap, url.searchParams.get("symbol"));
   const side = (url.searchParams.get("side") === "sell" ? "sell" : "buy") as Side;
   const { decIn } = legs(cfg, n, side);
-  const amountInRaw = toRaw(url.searchParams.get("amount") ?? "", decIn);
+  const amountInRaw = toRaw(quoteAmountParam((k) => url.searchParams.get(k)), decIn);
   if (amountInRaw <= 0n) throw new Error("amount must be > 0");
   const usdIn = side === "buy" ? fromRaw(amountInRaw, 6) : fromRaw(amountInRaw, decIn) * n.dexMid;
   if (usdIn > cfg.swap.maxUsd) throw new Error(`max $${cfg.swap.maxUsd.toLocaleString()} per swap in this demo`);
@@ -460,7 +460,7 @@ http.createServer(async (req, res) => {
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     const qUrl = new URL(url.toString());
     qUrl.searchParams.set("symbol", sym);
-    if (!qUrl.searchParams.get("amount")) qUrl.searchParams.set("amount", "1000");
+    if (!quoteAmountParam((k) => qUrl.searchParams.get(k))) qUrl.searchParams.set("amount", "1000");
     let quoted: Awaited<ReturnType<typeof swapQuote>>;
     try { quoted = await swapQuote(qUrl); } catch (e: any) {
       const msg = String(e?.message ?? e);

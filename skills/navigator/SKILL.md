@@ -119,11 +119,12 @@ So:
 ## MCP (alternative to curl)
 
 Remote MCP server, Streamable HTTP, no key: `https://navigator-stocks.up.railway.app/mcp`.
-Handshake (`initialize`, `ping`, `tools/list`) is unlimited. Basic single-ticker tools
-(`get_gap`, `get_fair_value`, unsigned `check_swap`, `get_net_quote`, `get_trade_checks`,
-`get_market_session`, `get_after_hours`, `get_proof`, `get_swap_link`, `list_stocks`) are free
-up to 30 calls per IP per UTC day (`MCP_FREE_PER_DAY`). `check_swap` accepts `sizeUsd` or `amount` (USD).
-`check_swaps`, `get_exit_curve` and `check_swap` with `signed: true` return a structured x402 conversion
+Handshake (`initialize`, `ping`, `tools/list`) is unlimited. `get_proof` is always free (not counted,
+keeps `tx`). Basic single-ticker tools (`get_gap`, `get_fair_value`, unsigned `check_swap`,
+`get_net_quote`, `get_trade_checks`, `get_market_session`, `get_after_hours`, `get_swap_link`,
+`list_stocks`) are free up to 30 calls per IP per UTC day (`MCP_FREE_PER_DAY`). `check_swap`
+accepts `sizeUsd` or `amount` (USD). `check_swaps`, `get_exit_curve` and `check_swap` with
+`signed: true` return an MCP tool error (`isError: true`) whose text is a structured x402 conversion
 (paid HTTP endpoint, price, PAYMENT-SIGNATURE details) instead of running on MCP.
 
 ## Limits and payment

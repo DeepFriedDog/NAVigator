@@ -7,7 +7,7 @@ import { allNames, fairPayload, findName, gapRow, swapLink, type CorporateHint }
 import { COVERAGE, COVERAGE_TEXT, SYMBOL_FORMS } from "./coverage.js";
 import { thinVerdict } from "./executable.js";
 import { mcpPaywallPayload, type McpPaywall } from "./mcp-pay.js";
-export { MCP_HANDSHAKE, MCP_FREE_TOOLS, mcpFreePerDay } from "./mcp-pay.js";
+export { MCP_HANDSHAKE, MCP_FREE_TOOLS, MCP_UNMETERED_TOOLS, mcpFreePerDay } from "./mcp-pay.js";
 
 export const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SYM = { type: "string", description: `Coinbase tokenized stock on Base: ${SYMBOL_FORMS}. ${COVERAGE.total} names covered; call list_stocks.` };
@@ -41,7 +41,7 @@ export const TOOLS = [
 
   { name: "get_after_hours", title: "After-hours proof board", description: "Use to review what happened while US markets were closed: Fair Swaps made after hours scored vs fair (from chain), how tightly each pool tracked fair, the live closed-hours gaps and paper-ledger closed-session stats. For a live price check use check_swap. Read-only.", inputSchema: { type: "object", properties: { days: { type: "number", description: "look-back in days, 1-14 (default 7)" } } }, outputSchema: { type: "object" }, annotations: RO(true) },
 
-  { name: "get_proof", title: "Proof card for a Fair Swap", description: "Use to fetch onchain-scored Fair Swap fills with a shareable proof line ('Bought NVDAc 12.4 bps below fair, markets closed'), a PNG card URL and a proof page URL; pass tx for one fill, omit it for the latest. Read-only.", inputSchema: { type: "object", properties: { tx: { type: "string", description: "transaction hash of one Fair Swap fill (optional)" } } }, outputSchema: { type: "object" }, annotations: RO(true) },
+  { name: "get_proof", title: "Proof card for a Fair Swap", description: "Use to fetch onchain-scored Fair Swap fills with a shareable proof line ('Bought NVDAc 12.4 bps below fair, markets closed'), a PNG card URL and a proof page URL; pass tx for one fill, omit it for the latest. Always free (not counted against the daily MCP cap). Read-only.", inputSchema: { type: "object", properties: { tx: { type: "string", description: "transaction hash of one Fair Swap fill (optional)" } } }, outputSchema: { type: "object" }, annotations: RO(true) },
 
   { name: "list_stocks", title: "Supported stocks", description: `Use first to discover which tokenized stocks NAVigator covers (${COVERAGE_TEXT}) and their token and pool addresses (pool null = fair value only, no quote or swap). Read-only.`, inputSchema: { type: "object", properties: {} }, outputSchema: { type: "object", properties: { count: { type: "number" }, withPool: { type: "number" }, stocks: { type: "array", items: { type: "object", properties: { symbol: { type: "string" }, ticker: { type: "string" }, token: STR, pool: STR } } } }, required: ["count", "stocks"] }, annotations: RO(false) },
 
@@ -53,6 +53,8 @@ type Rpc = { jsonrpc: "2.0"; id?: string | number | null; method: string; params
 const ok = (id: any, result: any) => ({ jsonrpc: "2.0", id, result });
 const err = (id: any, code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 const text = (o: any, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(o, null, 1) }], structuredContent: o, isError });
+/** Paywall / over-quota: MCP tool error so strict clients keep the hint (text) instead of rejecting a schema-mismatching structuredContent. */
+const paywallText = (o: any) => ({ content: [{ type: "text", text: JSON.stringify(o, null, 1) }], isError: true });
 
 function call(name: string, a: any, c: McpCtx) {
   const snap = c.snap();
@@ -76,7 +78,7 @@ function paywallReply(body: any, c: McpCtx): { status: number; json?: any } | nu
   const m = body as Rpc;
   if (!m || m.method !== "tools/call" || m.id === undefined || Array.isArray(body)) return null;
   const paid = mcpPaywallPayload(String(m.params?.name ?? ""), m.params?.arguments ?? {}, c.paywall);
-  return paid ? { status: 200, json: ok(m.id, text(paid)) } : null;
+  return paid ? { status: 200, json: ok(m.id, paywallText(paid)) } : null;
 }
 
 export function handleMcp(body: any, c: McpCtx): { status: number; json?: any } {
@@ -88,7 +90,7 @@ export function handleMcp(body: any, c: McpCtx): { status: number; json?: any } 
   switch (m.method) {
     case "initialize": {
       const want = m.params?.protocolVersion; const v = PROTOCOLS.includes(want) ? want : PROTOCOLS[0];
-      return { status: 200, json: ok(m.id, { protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "navigator-fair-value", title: "NAVigator fair value", version: "0.2.3" }, instructions: "Ask whether a Coinbase tokenized stock on Base is cheap vs its 24/7 fair value (get_gap), get the full fair-value record (get_fair_value), a Fair Swap link (get_swap_link), or an ok / warn / block price-quality check before a swap (check_swap; pass sizeUsd or amount in USD). Handshake is free; basic single-ticker reads are a per-IP daily free cap; check_swaps, get_exit_curve and signed verdicts convert to paid /api/x402/* HTTP. Read-only." }) };
+      return { status: 200, json: ok(m.id, { protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "navigator-fair-value", title: "NAVigator fair value", version: "0.2.3" }, instructions: "Ask whether a Coinbase tokenized stock on Base is cheap vs its 24/7 fair value (get_gap), get the full fair-value record (get_fair_value), a Fair Swap link (get_swap_link), or an ok / warn / block price-quality check before a swap (check_swap; pass sizeUsd or amount in USD). Handshake and get_proof are free; basic single-ticker reads are a per-IP daily free cap; check_swaps, get_exit_curve and signed verdicts return an isError tool result pointing at paid /api/x402/* HTTP. Read-only." }) };
     }
     case "ping": return { status: 200, json: ok(m.id, {}) };
     case "tools/list": return { status: 200, json: ok(m.id, { tools: TOOLS }) };
@@ -122,7 +124,7 @@ export async function handleMcpAsync(body: any, c: McpCtx): Promise<{ status: nu
     const n = findName(snap, a?.symbol);
     if (!n) return done({ error: `unknown symbol ${String(a?.symbol ?? "").slice(0, 20)}; call list_stocks` }, true);
     if (name === "get_trade_checks") return done({ symbol: n.symbol, ...c.ext.checks(n) });
-    const amt = Number(a.amount); if (!(amt > 0)) return done({ error: "amount must be > 0" }, true);
+    const amt = Number(a.amount ?? a.sizeUsd ?? a.size ?? a.amountUsd); if (!(amt > 0)) return done({ error: "amount must be > 0" }, true);
     return done(await c.ext.quote({ symbol: n.symbol, side: a.side === "sell" ? "sell" : "buy", amount: amt }));
   } catch (e: any) { return done({ error: String(e?.shortMessage ?? e?.message ?? e).slice(0, 200) }, true); }
 }

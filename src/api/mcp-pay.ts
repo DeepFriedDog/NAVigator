@@ -12,8 +12,11 @@ export const MCP_HANDSHAKE = new Set([
 /** Single-ticker (or listing) read-only tools that stay free until the daily cap. */
 export const MCP_FREE_TOOLS = new Set([
   "get_fair_value", "get_gap", "get_swap_link", "get_net_quote", "check_swap",
-  "get_trade_checks", "get_market_session", "get_after_hours", "get_proof", "list_stocks",
+  "get_trade_checks", "get_market_session", "get_after_hours", "list_stocks",
 ]);
+
+/** Always free and unmetered: proofs keep `tx` and are meant to be shared, so they never convert to a paid twin. */
+export const MCP_UNMETERED_TOOLS = new Set(["get_proof"]);
 
 export type McpProKind = "batch_guard" | "exit_curve" | "signed_verdict";
 
@@ -110,7 +113,7 @@ export function mcpPaidTarget(name: string, args: any, cfg: X402Cfg): { path: st
   if (name === "get_net_quote") {
     return { path: `/api/x402/check/${encodeURIComponent(tokenOf(args))}`, query: q({ side: args?.side ?? "buy", amount: args?.amount ?? 1000 }), amount: X402_ROUTE_AMOUNT.check, capability: "free_tier" };
   }
-  if (name === "get_after_hours" || name === "get_proof" || name === "get_market_session") {
+  if (name === "get_after_hours" || name === "get_market_session") {
     return { path: "/api/x402/afterhours", query: q({ days: args?.days ?? 7 }), amount: X402_ROUTE_AMOUNT.afterhours, capability: "free_tier" };
   }
   if (name === "get_gap" && !args?.symbol) {
@@ -145,7 +148,7 @@ export function mcpPaidConversion(name: string, args: any, wall: McpPaywall, rea
     message: MSG[t.capability],
     freeTier: {
       used, limit, remaining: Math.max(0, limit - used), window: "utc-day",
-      note: "MCP handshake (initialize, ping, tools/list, resources/list, prompts/list) is unlimited and never counted.",
+      note: "MCP handshake (initialize, ping, tools/list, resources/list, prompts/list) and get_proof are unlimited and never counted.",
     },
     x402: {
       version: 2,
@@ -172,6 +175,7 @@ export function mcpPaywallPayload(name: string, args: any, wall: McpPaywall | un
   if (!wall) return null;
   const pro = mcpProKind(name, args);
   if (pro) return mcpPaidConversion(name, args, wall, "pro_capability");
+  if (MCP_UNMETERED_TOOLS.has(name)) return null;
   if (MCP_FREE_TOOLS.has(name) && wall.overFree) return mcpPaidConversion(name, args, wall, "free_quota_exceeded");
   if (MCP_FREE_TOOLS.has(name)) wall.takeFree?.();
   return null;
