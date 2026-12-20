@@ -11,8 +11,13 @@ Base URL `https://navigator-stocks.up.railway.app`. JSON, CORS open, no key. `/a
 | `GET /api/x402/check/{symbol}` | Paid pre-trade check, $0.005 |
 | `GET /api/x402/snapshot` | Paid batch of all ~30 names with net edge and a default-buy decision, $0.01 |
 | `GET /api/x402/afterhours` | Paid after-hours board + confidence, $0.005 |
+| `GET /api/x402/guard` | Paid swap guard, $0.002. Query: `token`, `side`, `sizeUsd` or `amount` |
+| `GET /api/x402/guard/batch` | Paid batch swap guard, $0.01 |
+| `GET /api/x402/guard/exit-curve` | Paid exit curve ($100–$50k), $0.005 |
 | `GET /api/x402` | Payment status (`live`, price, network, payTo, facilitator health) |
-| `POST /mcp` | MCP server (JSON-RPC 2.0, Streamable HTTP, stateless) |
+| `GET /.well-known/x402-payto.json` | Payout address (`X402_PAY_TO`), Base USDC, pointer to `/.well-known/x402` |
+| `GET /robots.txt` | Allows discovery of public docs and manifests |
+| `POST /mcp` | MCP server (JSON-RPC 2.0, Streamable HTTP, stateless, freemium) |
 | `GET /alerts/feed.xml?symbol=NVDAc&bps=30` | Atom feed of below-fair alerts (`symbol=*` for any stock) |
 | `POST /api/alerts` `{"symbol":"NVDAc","bps":30}` | Create a private alert feed; returns `feed` URL |
 | `GET /api/swap/quote?symbol=&side=&amount=` | Exact Aerodrome quote for that size + `net` (all-in vs fair after fee, impact and gas; worst case at the slippage floor; hedged round trip for buys) + `session` + `checks` (issuer list, look-alike, keldrin, pause, corporate action; `verdict: block` means `/api/swap/build` refuses) |

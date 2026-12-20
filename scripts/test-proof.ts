@@ -55,6 +55,7 @@ const call = async (name: string, args: any) => (await handleMcpAsync({ jsonrpc:
 ok((await call("get_market_session", {})).structuredContent.phase === "closed", "MCP get_market_session");
 ok((await call("get_after_hours", { days: 99 })).structuredContent.days === 14, "MCP get_after_hours clamps days");
 ok((await call("get_net_quote", { symbol: "nvda", amount: 5 })).structuredContent.symbol === "NVDAc", "MCP get_net_quote resolves symbol");
+ok((await call("get_net_quote", { symbol: "nvda", sizeUsd: 5 })).structuredContent.amount === 5, "MCP get_net_quote accepts sizeUsd as amount alias");
 ok((await call("get_net_quote", { symbol: "nvda" })).isError === true, "MCP get_net_quote needs amount");
 ok((await call("get_trade_checks", { symbol: "ZZZ" })).isError === true, "MCP get_trade_checks unknown symbol");
 const tl = (await handleMcpAsync({ jsonrpc: "2.0", id: 2, method: "tools/list" }, mctx as any)).json.result.tools.map((t: any) => t.name);

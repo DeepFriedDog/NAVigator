@@ -33,6 +33,12 @@ export function legs(cfg: Config, n: SwapName, side: Side) {
     : { tokenIn: n.token, tokenOut: usdc, decIn: n.tokenDecimals, decOut: 6 };
 }
 
+/** Human-unit swap size for /api/swap/quote and get_net_quote. `amount` is canonical; `sizeUsd`/`size`/`amountUsd` are aliases. */
+export function quoteAmountParam(get: (k: string) => string | number | null | undefined): string {
+  const v = get("amount") ?? get("sizeUsd") ?? get("size") ?? get("amountUsd");
+  return v == null || v === "" ? "" : String(v);
+}
+
 export function toRaw(amount: string | number, dec: number): bigint {
   const s = String(amount).trim();
   if (!/^\d+(\.\d+)?$/.test(s)) throw new Error("amount must be a positive decimal number");

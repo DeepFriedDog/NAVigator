@@ -16,7 +16,7 @@ import { readJson } from "../util.js";
 import { builderCode, dataSuffix } from "../attribution/builderCode.js";
 import { buildMintPlan } from "../exec/lp-plan.js";
 import { makeClient } from "../data/aerodrome.js";
-import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, legs, minOut, quote, toRaw, whyReverted, type Side, type SwapName } from "../swap/swap.js";
+import { REVERT_HINTS, allowanceAndBalance, buildSwapTxs, fromRaw, gasCheck, legs, minOut, quote, quoteAmountParam, toRaw, whyReverted, type Side, type SwapName } from "../swap/swap.js";
 import { AttributionStats } from "../stats/attribution.js";
 import { HistoryStore } from "./history.js";
 import { allNames, fairPayload, findName, gapRow } from "../api/fair.js";
@@ -30,8 +30,9 @@ import { buildExitCurve } from "../api/exit.js";
 import { ReportSigner } from "../api/report.js";
 import { evaluateGuard, parseGuardArgs, parseGuardBatch, summarizeBatch, GUARD_BATCH_MAX, type GuardExec } from "../api/guard.js";
 import { b64, blockedRegionPaidAction, checkFacilitator, gate, paidRoute, paymentInfo, paymentRequired, PAYMENT_REQUEST_HEADERS, x402Config, X402_ROUTE_AMOUNT, type FacilitatorStatus } from "../api/x402.js";
-import { handleMcpAsync, TOOLS } from "../api/mcp.js";
-import { llmsTxt, openapiDoc, x402Manifest } from "../api/discovery.js";
+import { handleMcpAsync, TOOLS, MCP_HANDSHAKE, mcpFreePerDay } from "../api/mcp.js";
+import { llmsTxt, openapiDoc, x402Manifest, x402Payto, robotsTxt } from "../api/discovery.js";
+import { DailyCounter, TtlCache } from "../api/cache.js";
 import { AlertStore, atom, events as alertEvents, netAtom } from "../alerts/alerts.js";
 import { PaperEngine, netEvents, paperParams } from "../paper/engine.js";
 import { PartnerBadges } from "../partners/badges.js";
@@ -116,11 +117,15 @@ function readBody(req: http.IncomingMessage, max = 16_384): Promise<string> {
 }
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, Mcp-Session-Id, MCP-Protocol-Version", "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS" };
 const sendX = (res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", ...CORS, ...headers }); res.end(body); };
+/** Static discovery documents change only when origin/config does; ticker payloads are short-lived. */
+const docsCache = new TtlCache<string>(60_000, 32);
+const fairCache = new TtlCache<any>(10_000, 200);
+const MCP_DAY = mcpFreePerDay();
+const mcpDay = new DailyCounter();
 /** MCP handshake + read-only listings carry no market data, so they stay reachable from blocked regions (directory health checks, client discovery). tools/call stays blocked. */
-const MCP_OPEN = new Set(["initialize", "notifications/initialized", "ping", "tools/list", "resources/list", "prompts/list"]);
 async function mcpOpenForBlocked(req: http.IncomingMessage, url: URL): Promise<boolean> {
   if (url.pathname !== "/mcp" || req.method !== "POST") return false;
-  try { const t = await readBody(req); (req as any).__mcpBody = t; const m = JSON.parse(t); return !!m && !Array.isArray(m) && typeof m.method === "string" && MCP_OPEN.has(m.method); } catch { return false; }
+  try { const t = await readBody(req); (req as any).__mcpBody = t; const m = JSON.parse(t); return !!m && !Array.isArray(m) && typeof m.method === "string" && MCP_HANDSHAKE.has(m.method); } catch { return false; }
 }
 /** A blocked-region request carrying a payment header (x402 v2 PAYMENT-SIGNATURE, legacy X-PAYMENT) is refused before any verify or settle. */
 function hasPaymentHeader(req: http.IncomingMessage): boolean {
@@ -172,7 +177,7 @@ async function swapQuote(url: URL) {
   const n = swapName(snap, url.searchParams.get("symbol"));
   const side = (url.searchParams.get("side") === "sell" ? "sell" : "buy") as Side;
   const { decIn } = legs(cfg, n, side);
-  const amountInRaw = toRaw(url.searchParams.get("amount") ?? "", decIn);
+  const amountInRaw = toRaw(quoteAmountParam((k) => url.searchParams.get(k)), decIn);
   if (amountInRaw <= 0n) throw new Error("amount must be > 0");
   const usdIn = side === "buy" ? fromRaw(amountInRaw, 6) : fromRaw(amountInRaw, decIn) * n.dexMid;
   if (usdIn > cfg.swap.maxUsd) throw new Error(`max $${cfg.swap.maxUsd.toLocaleString()} per swap in this demo`);
@@ -242,7 +247,7 @@ async function runExitCurve(a: { token: string | null; side: "buy" | "sell"; okB
     quoteAt: (usd) => execAtCached(n, a.side, usd, fair), session: { phase: ses.phase, label: ses.label, marketOpen: ses.marketOpen } });
 }
 function parseExitArgs(get: (k: string) => string | number | null | undefined) {
-  const r = parseGuardArgs((k) => (k === "side" ? (get("side") ?? "sell") : k === "sizeUsd" || k === "size" || k === "amountUsd" ? null : get(k)));
+  const r = parseGuardArgs((k) => (k === "side" ? (get("side") ?? "sell") : k === "sizeUsd" || k === "size" || k === "amountUsd" || k === "amount" ? null : get(k)));
   return { token: r.token, side: r.side, okBps: r.okBps, warnBps: r.warnBps, error: r.error };
 }
 async function runGuard(a: ReturnType<typeof parseGuardArgs>, opts: { preBuy?: boolean } = {}) {
@@ -291,14 +296,17 @@ http.createServer(async (req, res) => {
   // Discovery documents describe the service and return no market data, so they are served before the geo-block.
   if (req.method === "GET" || req.method === "HEAD") {
     const dp = url.pathname;
-    if (dp === "/openapi.json") return sendX(res, 200, JSON.stringify(openapiDoc(X402, origin(req)), null, 2), { "Cache-Control": "public, max-age=300" });
-    if (dp === "/.well-known/x402" || dp === "/.well-known/x402.json") return sendX(res, 200, JSON.stringify(x402Manifest(X402, origin(req)), null, 2), { "Cache-Control": "public, max-age=300" });
-    if (dp === "/.well-known/navigator-report-key.json") { const d = signer.publicDoc(origin(req)); return d ? sendX(res, 200, JSON.stringify(d, null, 2), { "Cache-Control": "public, max-age=300" }) : sendX(res, 404, JSON.stringify({ error: "report signing is not configured on this server" })); }
-    if (dp === "/llms.txt") return sendX(res, 200, llmsTxt(X402, origin(req)), { "Cache-Control": "public, max-age=300" }, "text/plain; charset=utf-8");
+    if (dp === "/openapi.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("openapi:" + o, () => JSON.stringify(openapiDoc(X402, o), null, 2)), { "Cache-Control": "public, max-age=300" }); }
+    if (dp === "/.well-known/x402" || dp === "/.well-known/x402.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("x402:" + o, () => JSON.stringify(x402Manifest(X402, o), null, 2)), { "Cache-Control": "public, max-age=300" }); }
+    if (dp === "/.well-known/x402-payto.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("payto:" + o, () => JSON.stringify(x402Payto(X402, o), null, 2)), { "Cache-Control": "public, max-age=300" }); }
+    if (dp === "/robots.txt") return sendX(res, 200, docsCache.getOrSet("robots", () => robotsTxt()), { "Cache-Control": "public, max-age=3600" }, "text/plain; charset=utf-8");
+    if (dp === "/.well-known/navigator-report-key.json") { const d = signer.publicDoc(origin(req)); return d ? sendX(res, 200, docsCache.getOrSet("report-key:" + origin(req), () => JSON.stringify(d, null, 2)), { "Cache-Control": "public, max-age=300" }) : sendX(res, 404, JSON.stringify({ error: "report signing is not configured on this server" })); }
+    if (dp === "/llms.txt") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("llms:" + o, () => llmsTxt(X402, o)), { "Cache-Control": "public, max-age=300" }, "text/plain; charset=utf-8"); }
     if (dp === "/mcp") {
       // Streamable HTTP: a GET that asks for an SSE stream gets 405 (stateless server, never streams); any other GET/HEAD gets a small info body.
       if (String(req.headers.accept ?? "").includes("text/event-stream")) return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless, no SSE stream)" }), { Allow: "POST" });
-      return sendX(res, 200, JSON.stringify({ name: "navigator-fair-value", title: "NAVigator fair value", transport: "streamable-http", stateless: true, method: "POST JSON-RPC 2.0 to this URL", tools: "/api/mcp/tools", openapi: origin(req) + "/openapi.json", repository: "https://github.com/DeepFriedDog/NAVigator" }), { Allow: "GET, HEAD, POST, OPTIONS" });
+      const o = origin(req);
+      return sendX(res, 200, docsCache.getOrSet("mcp-info:" + o, () => JSON.stringify({ name: "navigator-fair-value", title: "NAVigator fair value", transport: "streamable-http", stateless: true, method: "POST JSON-RPC 2.0 to this URL", tools: "/api/mcp/tools", openapi: o + "/openapi.json", repository: "https://github.com/DeepFriedDog/NAVigator" })), { Allow: "GET, HEAD, POST, OPTIONS" });
     }
   }
   const { cc, via } = country(req, url);
@@ -365,8 +373,11 @@ http.createServer(async (req, res) => {
     const g = await gate(X402, req.headers, resourceUrl, paidOnly || over("fair:" + ip, X402.freePerMin));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     const ne = (s: string) => { const r = paper.edges[s]; return r ? { netBps: r.netBps, netUsd: r.netUsd, notionalUsd: paper.p.notionalUsd, hedged: r.hedged, execGapBps: r.execGapBps, at: new Date(r.t).toISOString(), ...(r.skip ? { skip: r.skip } : {}) } : null; };
-    const body = n ? { ...fairPayload(snap, n, { origin: origin(req), corporate: corporateOf(n) }), netEdge: ne(n.symbol), partners: badgesOf(n), payments: paymentInfo(X402) }
-      : { timestamp: snap.ts, block: snap.block, session: snap.session, count: allNames(snap).length, withPool: snap.names.length, stocks: allNames(snap).map((x: any) => ({ ...gapRow(x, origin(req)), netBps: paper.edges[x.symbol]?.netBps ?? null })), payments: paymentInfo(X402) };
+    const o = origin(req);
+    const cacheKey = `${snap.ts}|${url.pathname}|${o}`;
+    const body = fairCache.getOrSet(cacheKey, () => n
+      ? { ...fairPayload(snap, n, { origin: o, corporate: corporateOf(n) }), netEdge: ne(n.symbol), partners: badgesOf(n), payments: paymentInfo(X402) }
+      : { timestamp: snap.ts, block: snap.block, session: snap.session, count: allNames(snap).length, withPool: snap.names.length, stocks: allNames(snap).map((x: any) => ({ ...gapRow(x, o), netBps: paper.edges[x.symbol]?.netBps ?? null })), payments: paymentInfo(X402) });
     if (g.kind === "paid") {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
@@ -375,7 +386,7 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(body), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
-  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard", "/api/x402/guard/batch", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)", "/api/check/{symbol} (free tier, 2/min, then 402)", "/api/guard (free tier, 10/min, then 402)", "/api/guard/batch (free tier, 2/min, then 402)", "/api/afterhours (free)"] : ["/api/fair", "/api/fair/{symbol}", "/api/check/{symbol}", "/api/guard", "/api/afterhours"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
+  if (url.pathname === "/api/x402") return sendX(res, 200, JSON.stringify({ payments: paymentInfo(X402), facilitator: X402.payTo ? { url: X402.facilitator, ...(facStatus ?? { ok: null, note: "checking" }) } : null, endpoints: X402.payTo ? ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard", "/api/x402/guard/batch", "/api/x402/guard/exit-curve", "/api/fair (free tier, then 402)", "/api/fair/{symbol} (free tier, then 402)", "/api/check/{symbol} (free tier, 2/min, then 402)", "/api/guard (free tier, 10/min, then 402)", "/api/guard/batch (free tier, 2/min, then 402)", "/api/guard/exit-curve (free, 6/min)", "/api/afterhours (free)"] : ["/api/fair", "/api/fair/{symbol}", "/api/check/{symbol}", "/api/guard", "/api/guard/exit-curve", "/api/afterhours"], spec: "https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" }));
   const batchPaid = url.pathname === "/api/x402/guard/batch";
   if (batchPaid || url.pathname === "/api/guard/batch") {
     if (batchPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
@@ -396,11 +407,24 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(signedIf(body, sg)), { "X-Payments": X402.payTo ? "x402" : "coming-soon" });
   }
-  if (url.pathname === "/api/guard/exit-curve") {
-    if (over("exit:" + ip, 6) || over("exit:all", 90)) return sendX(res, 429, JSON.stringify({ error: "rate limited: exit curve is 6 requests per minute (each runs several on-chain quotes)" }));
+  const exitPaid = url.pathname === "/api/x402/guard/exit-curve" || url.pathname === "/api/x402/guard/exit-curve/";
+  if (exitPaid || url.pathname === "/api/guard/exit-curve") {
+    if (exitPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
+    const resourceUrl = origin(req) + "/api/x402/guard/exit-curve";
+    const g = exitPaid ? await gate(X402, req.headers, resourceUrl, true) : { kind: "free" as const };
+    if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
+    if (!exitPaid && (over("exit:" + ip, 6) || over("exit:all", 90))) return sendX(res, 429, JSON.stringify({ error: "rate limited: exit curve is 6 requests per minute (each runs several on-chain quotes)" }));
     const a = parseExitArgs((k) => url.searchParams.get(k));
-    if (a.error) return sendX(res, 400, JSON.stringify({ error: a.error, hint: "/api/guard/exit-curve?token=NVDAc&side=sell" }));
-    try { return sendX(res, 200, JSON.stringify(await runExitCurve(a))); } catch (e: any) { return sendX(res, e?.status ?? 400, JSON.stringify({ error: String(e?.message ?? e).slice(0, 200) })); }
+    if (a.error) return sendX(res, 400, JSON.stringify({ error: a.error, hint: "/api/x402/guard/exit-curve?token=NVDAc&side=sell" }));
+    let body: any;
+    try { body = await runExitCurve(a); } catch (e: any) { return sendX(res, e?.status ?? 400, JSON.stringify({ error: String(e?.message ?? e).slice(0, 200) })); }
+    if (g.kind === "paid") {
+      const st = await g.settle();
+      if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
+      try { treasury?.noteSettled(st.response, Number(X402_ROUTE_AMOUNT.exitCurve) / 1e6); } catch { }
+      return sendX(res, 200, JSON.stringify({ ...body, paid: true }), { "PAYMENT-RESPONSE": st.header! });
+    }
+    return sendX(res, 200, JSON.stringify(body));
   }
   const guardPaid = url.pathname === "/api/x402/guard" || url.pathname === "/api/x402/guard/";
   if (guardPaid || url.pathname === "/api/guard") {
@@ -436,7 +460,7 @@ http.createServer(async (req, res) => {
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     const qUrl = new URL(url.toString());
     qUrl.searchParams.set("symbol", sym);
-    if (!qUrl.searchParams.get("amount")) qUrl.searchParams.set("amount", "1000");
+    if (!quoteAmountParam((k) => qUrl.searchParams.get(k))) qUrl.searchParams.set("amount", "1000");
     let quoted: Awaited<ReturnType<typeof swapQuote>>;
     try { quoted = await swapQuote(qUrl); } catch (e: any) {
       const msg = String(e?.message ?? e);
@@ -463,7 +487,7 @@ http.createServer(async (req, res) => {
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     const snapLive = liveSnap();
     if (!snapLive) return sendX(res, 503, JSON.stringify({ error: "live fair value not ready yet; try again in a few seconds", payments: paymentInfo(X402) }));
-    const body = { ...marketSnapshot({ snap: snapLive, origin: origin(req), edges: paper.edges, notionalUsd: paper.p.notionalUsd, corporate: corporateOf, badges: badgesOf, session: sessionBadge(snapLive) }), payments: paymentInfo(X402) };
+    const body = { ...marketSnapshot({ snap: snapLive, origin: origin(req), edges: paper.edges as any, notionalUsd: paper.p.notionalUsd, corporate: corporateOf, badges: badgesOf, session: sessionBadge(snapLive) }), payments: paymentInfo(X402) };
     if (g.kind === "paid") {
       const st = await g.settle();
       if (!st.ok) return sendX(res, 402, JSON.stringify({ error: `payment settlement failed: ${st.error}` }));
@@ -491,14 +515,14 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(body));
   }
-  // 3. MCP server for agents (Bankr, Claude, any MCP client)
+  // 3. MCP server for agents (Bankr, Claude, any MCP client). Handshake is unmetered; basic tools share a per-IP daily free cap.
   if (url.pathname === "/mcp") {
     if (req.method === "GET") return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless)" }), { Allow: "POST" });
     if (req.method !== "POST") return sendX(res, 405, JSON.stringify({ error: "method not allowed" }), { Allow: "POST" });
-    if (over("mcp:" + ip, 60)) return sendX(res, 429, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "rate limited: 60 requests per minute" } }));
     let body: any; try { body = JSON.parse((req as any).__mcpBody ?? await readBody(req)); } catch { return sendX(res, 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })); }
     const o = origin(req);
-    const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, ext: {
+    const used = mcpDay.peek(ip);
+    const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, paywall: { cfg: X402, origin: o, overFree: used >= MCP_DAY, used, limit: MCP_DAY, takeFree: () => { mcpDay.take(ip); } }, ext: {
       quote: async (a: any) => { const u = new URL(o + "/api/swap/quote"); u.searchParams.set("symbol", a.symbol); u.searchParams.set("side", a.side === "sell" ? "sell" : "buy"); u.searchParams.set("amount", String(a.amount)); const q = (await swapQuote(u)).body; return { symbol: q.symbol, side: q.side, fair: q.fair, avgPx: q.quote.avgPx, amountOut: q.quote.amountOutHuman, net: q.net, session: q.session, checks: q.checks, swapUrl: `${o}/swap?symbol=${encodeURIComponent(q.symbol)}&side=${q.side}&amount=${encodeURIComponent(String(a.amount))}` }; },
       checks: (n: any) => tradeChecks(badgesOf(n), { paused: !!n.paused }),
       guardBatch: async (args: any) => { const b = parseGuardBatch((k) => (k === "tokens" && Array.isArray(args?.tokens) ? args.tokens.join(",") : args?.[k])); if (b.error) throw new Error(b.error); return signedIf(await runGuardBatch(b.items), wantSigned(args?.signed)); },
@@ -510,7 +534,7 @@ http.createServer(async (req, res) => {
     } });
     return r.json ? sendX(res, r.status, JSON.stringify(r.json)) : sendX(res, r.status, "");
   }
-  if (url.pathname === "/api/mcp/tools") return sendX(res, 200, JSON.stringify({ endpoint: origin(req) + "/mcp", transport: "streamable-http", tools: TOOLS }));
+  if (url.pathname === "/api/mcp/tools") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("mcp-tools:" + o, () => JSON.stringify({ endpoint: o + "/mcp", transport: "streamable-http", tools: TOOLS }))); }
   // 2. Below-fair alerts (no accounts, no personal data)
   if (url.pathname === "/api/alerts" && req.method === "POST") {
     if (over("alert-new:" + ip, 5)) return sendX(res, 429, JSON.stringify({ error: "rate limited; try again in a minute" }));
@@ -593,7 +617,7 @@ http.createServer(async (req, res) => {
     // onchain inflow scan at most once a minute (incremental, cached in PERSIST_DIR/treasury); answers within ~4 s either way
     if (process.env.TREASURY_SCAN !== "0" && Date.now() - treasury.lastInflowSync > 60_000) await Promise.race([treasury.syncInflows(), new Promise((r) => setTimeout(r, 4000))]);
     const o = origin(req);
-    const prices = [{ route: "/api/x402/fair", atomic: String(paidRoute(o + "/api/x402/fair", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/fair/{symbol}", atomic: String(paidRoute(o + "/api/x402/fair/NVDAc", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/check/{symbol}", atomic: X402_ROUTE_AMOUNT.check }, { route: "/api/x402/snapshot", atomic: X402_ROUTE_AMOUNT.snapshot }, { route: "/api/x402/afterhours", atomic: X402_ROUTE_AMOUNT.afterhours }, { route: "/api/x402/guard", atomic: X402_ROUTE_AMOUNT.guard }, { route: "/api/x402/guard/batch", atomic: X402_ROUTE_AMOUNT.guardBatch }];
+    const prices = [{ route: "/api/x402/fair", atomic: String(paidRoute(o + "/api/x402/fair", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/fair/{symbol}", atomic: String(paidRoute(o + "/api/x402/fair/NVDAc", X402.amount)?.amount ?? X402.amount) }, { route: "/api/x402/check/{symbol}", atomic: X402_ROUTE_AMOUNT.check }, { route: "/api/x402/snapshot", atomic: X402_ROUTE_AMOUNT.snapshot }, { route: "/api/x402/afterhours", atomic: X402_ROUTE_AMOUNT.afterhours }, { route: "/api/x402/guard", atomic: X402_ROUTE_AMOUNT.guard }, { route: "/api/x402/guard/batch", atomic: X402_ROUTE_AMOUNT.guardBatch }, { route: "/api/x402/guard/exit-curve", atomic: X402_ROUTE_AMOUNT.exitCurve }];
     return sendX(res, 200, JSON.stringify({ enabled: true, ...paidCalls(treasury.st.inflows, { payTo: treasury.payTo, origin: o, prices, scannedThroughBlock: treasury.st.cursor, error: treasury.lastErr, syncedAt: treasury.lastInflowSync || null }) }), { "Cache-Control": "public, max-age=30" });
   }
   if (url.pathname === "/api/treasury") {
