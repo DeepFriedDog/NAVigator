@@ -54,7 +54,7 @@ Every stock at once, to find the cheapest: `curl -s https://navigator-stocks.up.
 
 Exit curve: `GET /api/guard/exit-curve?token=NVDAc&side=sell` (free, 6/min per IP; MCP tool `get_exit_curve`) returns `curve[]` (executable `avgPx`, `costVsFairBps`, `priceImpactBps`, `level` at $100, $1k, $10k and $50k) and `maxSizeWithinOk` (the largest tested size within the ok threshold, bracketed, not exact). Each guard result also carries `navCheck`: fair and executable price vs the official NAV, and whether a NAV hold is expected (US market closed) or looks stale.
 
-Signed reports: add `signed=1` (MCP: `signed: true`) to the guard or batch guard to get `report` {sha256, sig, keyId, signedAt, alg}: an Ed25519 signature over the SHA-256 of the canonical JSON (sorted keys, no whitespace) of the result, public key at `/.well-known/navigator-report-key.json`. It proves what NAVigator answered and when; it is not advice. Unsigned with a `reportNote` if the server has no key. Verify snippets are in the README.
+Signed reports: add `signed=1` to the HTTP guard or batch guard to get `report` {sha256, sig, keyId, signedAt, alg}: an Ed25519 signature over the SHA-256 of the canonical JSON (sorted keys, no whitespace) of the result, public key at `/.well-known/navigator-report-key.json`. MCP `signed: true` converts to the paid HTTP route instead of signing in the MCP response. It proves what NAVigator answered and when; it is not advice. Unsigned with a `reportNote` if the server has no key. Verify snippets are in the README. `check_swap` size is `sizeUsd` or `amount` (USD).
 
 Batch: `GET /api/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500&sizeUsd=1000` (free, 2/min per IP; paid twin `GET /api/x402/guard/batch`, $0.01 USDC; MCP tool `check_swaps`) checks up to 10 swaps (items `TOKEN[:buy|sell][:usd]`) in one call and returns `counts` {ok, warn, block, error} plus one guard result per item. Proof of Stock's issuer check is included per item; its per-swap pre-buy check is not (use the single guard for that).
 
@@ -119,14 +119,16 @@ So:
 ## MCP (alternative to curl)
 
 Remote MCP server, Streamable HTTP, no key: `https://navigator-stocks.up.railway.app/mcp`.
-Tools: `get_gap` (one symbol, or every stock sorted cheapest first), `get_fair_value`, `get_net_quote` (exact quote + net
-edge for a size), `get_trade_checks` (issuer list, look-alike, keldrin; `block` = Fair Swap refuses), `get_market_session`,
-`get_after_hours`, `get_proof` (shareable proof card for a real fill), `get_swap_link`, `list_stocks`
-(see `GET /api/mcp/tools` for the live list).
+Handshake (`initialize`, `ping`, `tools/list`) is unlimited. Basic single-ticker tools
+(`get_gap`, `get_fair_value`, unsigned `check_swap`, `get_net_quote`, `get_trade_checks`,
+`get_market_session`, `get_after_hours`, `get_proof`, `get_swap_link`, `list_stocks`) are free
+up to 30 calls per IP per UTC day (`MCP_FREE_PER_DAY`). `check_swap` accepts `sizeUsd` or `amount` (USD).
+`check_swaps`, `get_exit_curve` and `check_swap` with `signed: true` return a structured x402 conversion
+(paid HTTP endpoint, price, PAYMENT-SIGNATURE details) instead of running on MCP.
 
 ## Limits and payment
 
-MCP and the free HTTP hooks stay free: `/api/fair` (10 calls/min/IP, then 402), `/api/check/{symbol}` (2/min, then 402;
+Free HTTP hooks: `/api/fair` (10 calls/min/IP, then 402), `/api/check/{symbol}` (2/min, then 402;
 go / caution / no-go / block after costs), `/api/afterhours` (weekend board with a confidence flag).
 
 Paid x402 twins (USDC on Base, always HTTP 402 until paid, exact scheme, CDP facilitator). A Bankr agent can pay with
@@ -134,7 +136,10 @@ its x402 support and retry with the `PAYMENT-SIGNATURE` header:
 
 - `GET /api/x402/fair/{symbol}` — $0.001 — fair value for one stock (or `/api/x402/fair` for the list)
 - `GET /api/x402/check/{symbol}?side=buy&amount=1000` — $0.005 — pre-trade go / caution / no-go / block after fee, impact and gas
-- `GET /api/x402/snapshot` — $0.01 — all ~30 names, net edge at $1,000, a default-buy decision
+- `GET /api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000` — $0.002 — swap guard (`amount` is accepted as an alias of `sizeUsd`)
+- `GET /api/x402/guard/batch?tokens=NVDAc,AAPLc:sell` — $0.01 — batch swap guard
+- `GET /api/x402/guard/exit-curve?token=NVDAc&side=sell` — $0.005 — exit curve $100–$50k
+- `GET /api/x402/snapshot` — $0.01 — all covered names, net edge at $1,000, a default-buy decision
 - `GET /api/x402/afterhours?days=7` — $0.005 — after-hours board plus confidence and staleness
 
 See `references/api.md` for the full response shapes.

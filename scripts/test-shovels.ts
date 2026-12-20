@@ -30,7 +30,7 @@ const snap = {
 const board = afterHoursBoard({ fills: [], history: { NVDAc: [{ t: 1, prem: -4, ses: "closed" }, { t: 2, prem: -6, ses: "closed" }], TSLAc: [{ t: 1, prem: 3, ses: "closed" }] }, snap, days: 7 });
 const confLow = afterHoursConfidence(board, { names: [] });
 ok(confLow.level === "low" && confLow.stocksWithFair === 0, "confidence is low with no fair values");
-const confHigh = afterHoursConfidence({ ...board, session: { ...board.session, marketOpen: false }, pools: Array.from({ length: 20 }, (_, i) => ({ symbol: "S" + i, samples: 2, medianAbsGapBps: 4, within25Pct: 90, belowFairPct: 50 })), now: board.now }, { names: snap.names.concat(Array.from({ length: 18 }, (_, i) => ({ symbol: "X" + i, fair: { price: 1, flags: ["NAV_HELD"] } }))) });
+const confHigh = afterHoursConfidence({ ...board, session: { ...board.session, marketOpen: false }, pools: Array.from({ length: 20 }, (_, i) => ({ symbol: "S" + i, samples: 2, medianAbsGapBps: 4, within25Pct: 90, belowFairPct: 50 })), now: board.now }, { names: snap.names.concat(Array.from({ length: 18 }, (_, i) => ({ symbol: "X" + i, fair: { price: 1, flags: ["NAV_HELD"] } })) as any) });
 ok(confHigh.level === "high" && confHigh.officialNavHeld >= 1 && confHigh.poolSamples >= 20, "confidence is high after hours with fair + samples");
 
 const shot = marketSnapshot({
@@ -53,10 +53,11 @@ ok(fairSym?.kind === "fair-symbol" && fairSym.symbol === "NVDAc" && fairSym.amou
 ok(check?.kind === "check" && check.symbol === "NVDAc" && check.amount === "5000", "check priced at 5000 atomic ($0.005)");
 ok(snapR?.kind === "snapshot" && snapR.amount === "10000", "snapshot priced at 10000 atomic ($0.01)");
 ok(ah?.kind === "afterhours" && ah.amount === "5000", "afterhours priced at 5000 atomic ($0.005)");
+ok(paidRoute("https://x/api/x402/guard/exit-curve")?.kind === "exit-curve" && paidRoute("https://x/api/x402/guard/exit-curve")?.amount === "5000", "exit-curve priced at 5000 atomic ($0.005)");
 ok(paidRoute("https://x/api/fair/NVDAc") === null && paidRoute("https://x/api/afterhours") === null && paidRoute("https://x/api/check/NVDAc") === null, "free hooks are not paid catalog routes");
 ok(paidFairRoute("https://x/api/x402/fair/NVDAc")?.kind === "symbol" && paidFairRoute("https://x/api/x402/check/NVDAc") === null, "paidFairRoute stays fair-only for existing tests");
 
-const on = { ...x402Config(), payTo: "0x551e3DFF2b069D0f37fA2e1dBC8a8EB0f0E78804", amount: "1000" };
+const on = { ...x402Config(), payTo: "0x551e3DFF2b069D0f37fA2e1dBC8a8EB0f0E78804" as `0x${string}`, amount: "1000" };
 const check402 = await gate(on, {}, "https://navigator-stocks.up.railway.app/api/x402/check/NVDAc", true);
 const checkPr = check402.kind === "deny" ? check402.body : null;
 const checkBz = checkPr?.extensions?.bazaar;
@@ -72,7 +73,7 @@ ok(hdr?.accepts?.[0]?.amount === "5000" && hdr.extensions.bazaar.routeTemplate =
 
 const fair402 = await gate(on, {}, "https://navigator-stocks.up.railway.app/api/x402/fair/NVDAc", true);
 ok(fair402.kind === "deny" && fair402.body.accepts[0].amount === "1000", "existing paid fair 402 is still $0.001");
-ok((paymentInfo(on).paidEndpoints as string[]).includes("/api/x402/check/{symbol}") && (paymentInfo(on).paidEndpoints as string[]).includes("/api/x402/snapshot") && (paymentInfo(on).paidEndpoints as string[])[0] === "/api/x402/fair", "paymentInfo advertises the new paid endpoints and keeps fair first");
+ok((paymentInfo(on).paidEndpoints as string[]).includes("/api/x402/check/{symbol}") && (paymentInfo(on).paidEndpoints as string[]).includes("/api/x402/snapshot") && (paymentInfo(on).paidEndpoints as string[]).includes("/api/x402/guard/exit-curve") && (paymentInfo(on).paidEndpoints as string[])[0] === "/api/x402/fair", "paymentInfo advertises the new paid endpoints and keeps fair first");
 ok(paymentRequired(on, "https://x/api/x402/check/AAPLc", "PAYMENT-SIGNATURE header is required").resource.tags.includes("pre-trade"), "check resource is tagged pre-trade");
 
 const info = bazaarExtensions("https://x/api/x402/check/NVDAc") as any;

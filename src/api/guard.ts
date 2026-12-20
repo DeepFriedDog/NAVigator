@@ -192,13 +192,14 @@ export function evaluateGuard(i: GuardInput) {
 }
 export type GuardResult = ReturnType<typeof evaluateGuard>;
 
-/** Parse query / tool arguments. Accepts token|symbol, side, sizeUsd|size|amountUsd, expectedPrice, maxSlippageBps, okBps, warnBps. */
+/** Parse query / tool arguments. Accepts token|symbol, side, sizeUsd|size|amountUsd|amount, expectedPrice, maxSlippageBps, okBps, warnBps. */
 export function parseGuardArgs(get: (k: string) => string | number | null | undefined) {
   const s = (k: string) => { const v = get(k); return v == null || v === "" ? null : String(v); };
   const n = (k: string) => { const v = s(k); if (v == null) return null; const x = Number(v); return Number.isFinite(x) ? x : NaN; };
   const token = s("token") ?? s("symbol");
   const side = (s("side") ?? "buy").toLowerCase();
-  const sizeUsd = n("sizeUsd") ?? n("size") ?? n("amountUsd") ?? 1000;
+  // amount is the name get_net_quote (and many agents) use; without it, check_swap(amount=10000) silently stayed at the $1000 default.
+  const sizeUsd = n("sizeUsd") ?? n("size") ?? n("amountUsd") ?? n("amount") ?? 1000;
   const out = { token, side: side === "sell" ? "sell" as const : "buy" as const, sizeUsd, expectedPrice: n("expectedPrice"), maxSlippageBps: n("maxSlippageBps"), okBps: n("okBps"), warnBps: n("warnBps") };
   let error: string | null = null;
   if (!token) error = "token is required (ticker, $TICKER, token symbol such as NVDAc, or token address)";

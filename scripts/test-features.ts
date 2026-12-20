@@ -15,7 +15,9 @@ import { generateKeyPairSync, verify as edVerify } from "node:crypto";
 import { fairPayload, findName } from "../src/api/fair.js";
 import { computeFair, CLOSED_HOURS_LABEL } from "../src/engine/fairvalue.js";
 import { handleMcp } from "../src/api/mcp.js";
-import { llmsTxt, openapiDoc, x402Manifest } from "../src/api/discovery.js";
+import { llmsTxt, openapiDoc, x402Manifest, x402Payto, robotsTxt } from "../src/api/discovery.js";
+import { DailyCounter, TtlCache } from "../src/api/cache.js";
+import { MCP_HANDSHAKE, MCP_FREE_TOOLS, mcpFreePerDay, mcpPaywallPayload, mcpProKind } from "../src/api/mcp-pay.js";
 import { events } from "../src/alerts/alerts.js";
 import { PartnerBadges } from "../src/partners/badges.js";
 import { score, shortAddr } from "../src/stats/fills.js";
@@ -239,10 +241,10 @@ ok(shortAddr("0x591654510aD50e9Ee108B9b44a0ee4A9875F3E74") === "0x5916…3E74", 
   const o = "https://navigator-stocks.up.railway.app";
   const doc: any = openapiDoc(dc, o);
   const paid = Object.entries<any>(doc.paths).filter(([, v]) => v.get?.["x-payment-info"]);
-  ok(doc.openapi.startsWith("3.") && doc.info.title && doc.info["x-guidance"] && doc.info.version && paid.length === 7, "openapi: required top-level fields and 7 paid operations");
+  ok(doc.openapi.startsWith("3.") && doc.info.title && doc.info["x-guidance"] && doc.info.version && paid.length === 8, "openapi: required top-level fields and 8 paid operations");
   ok(paid.every(([, v]) => v.get.responses["402"] && v.get["x-payment-info"].protocols?.[0]?.x402 && v.get["x-payment-info"].price.mode === "fixed" && v.get.responses["200"]), "openapi: every paid operation has x-payment-info (x402, fixed price), a 200 schema and a 402 response");
   const man: any = x402Manifest(dc, o);
-  ok(man.resources.length === 7 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
+  ok(man.resources.length === 8 && man.resources.every((r: any) => paidRoute(r.resource)?.amount === r.accepts[0].amount && r.accepts[0].payTo === PAY && r.accepts[0].network === "eip155:8453"), "x402 manifest: amount, payTo and network match the paid route 402s");
   ok(paid.every(([p, v]) => { const m = man.resources.find((r: any) => r.resource.replace(o, "") === p); return m && Number(v.get["x-payment-info"].price.amount) * 1e6 === Number(m.accepts[0].amount); }), "openapi prices equal manifest prices");
   ok(JSON.stringify(doc).indexOf("PRIVATE") < 0 && /\$0\.005 per call/.test(llmsTxt(dc, o)), "llms.txt lists prices");
 ok(paid.every(([p]) => !p.includes("{")), "openapi: paid paths are concrete URLs (no {symbol} template for x402scan to register literally)");
@@ -252,17 +254,17 @@ ok(Object.keys(doc.paths).every((p) => !p.includes("{")), "openapi: no path key 
 ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol}" && doc.paths["/api/check/NVDAc"]?.get?.["x-path-template"] === "/api/check/{symbol}" && doc.paths["/api/fair/NVDAc"]?.get?.security?.length === 0, "openapi: free symbol routes use concrete NVDAc URLs with x-path-template and stay security: []");
 {
   const bz = (r: string) => (bazaarExtensions(o + r) as any).bazaar;
-  const routes = ["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/fair/%7Bsymbol%7D", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours"];
+  const routes = ["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/fair/%7Bsymbol%7D", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard/exit-curve"];
   ok(routes.every((r) => { const i = bz(r).schema.properties.input.properties; return i.queryParams?.type === "object" || i.body; }), "bazaar: every paid 402 schema declares queryParams (or body) input, including routes with no inputs");
   ok(bz("/api/x402/fair/%7Bsymbol%7D").info.input.pathParams.symbol === "NVDAc" && bz("/api/x402/check/%7Bsymbol%7D").info.input.pathParams.symbol === "NVDAc", "bazaar: literal {symbol} probe advertises the NVDAc example");
 }
-  ok(x402Manifest(x402Config({}), o).resources.length === 0 && Object.keys(openapiDoc(x402Config({}), o).paths as any).every((p) => !p.startsWith("/api/x402")), "payments off: no paid routes advertised");
+  ok((x402Manifest(x402Config({}), o) as any).resources.length === 0 && Object.keys(openapiDoc(x402Config({}), o).paths as any).every((p) => !p.startsWith("/api/x402")), "payments off: no paid routes advertised");
 }
 // blocked regions: unpaid request to a paid route -> 402 challenge; a request carrying a payment header -> 451
 {
   const a = (p: string, pay = false, on = true) => blockedRegionPaidAction(p, pay, on);
-  ok(["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours"].every((p) => a(p) === "challenge"), "geo: unpaid paid-route requests get the 402 challenge");
-  ok(["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours"].every((p) => a(p, true) === "block"), "geo: paid-route requests with a payment header stay 451");
+  ok(["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard", "/api/x402/guard/batch", "/api/x402/guard/exit-curve"].every((p) => a(p) === "challenge"), "geo: unpaid paid-route requests get the 402 challenge");
+  ok(["/api/x402/fair", "/api/x402/fair/NVDAc", "/api/x402/check/NVDAc", "/api/x402/snapshot", "/api/x402/afterhours", "/api/x402/guard/exit-curve"].every((p) => a(p, true) === "block"), "geo: paid-route requests with a payment header stay 451");
   ok(["/api/fair", "/api/fair/NVDAc", "/api/check/NVDAc", "/api/afterhours", "/api/x402", "/mcp", "/"].every((p) => a(p) === "none" && a(p, true) === "none"), "geo: free routes, /api/x402 info and pages are not exempted");
   ok(a("/api/x402/snapshot", false, false) === "none", "geo: payments off -> no challenge exemption");
   ok(PAYMENT_REQUEST_HEADERS.includes("payment-signature") && PAYMENT_REQUEST_HEADERS.includes("x-payment"), "geo: v2 and legacy payment headers both count");
@@ -358,6 +360,10 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(!/opportunit|buy now|should buy|should sell/i.test(JSON.stringify([g({}), thin, fo, cl])) && /not investment advice/i.test(g({}).disclaimer), "guard: price-quality wording, no advice language");
   const pa = parseGuardArgs((k) => ({ token: "$NVDA", side: "sell", sizeUsd: "250" } as any)[k]);
   ok(pa.error === null && pa.token === "$NVDA" && pa.side === "sell" && pa.sizeUsd === 250, "guard: args parse ($TICKER, side, size)");
+  const paAmt = parseGuardArgs((k) => ({ token: "NVDAc", amount: 10000 } as any)[k]);
+  ok(paAmt.error === null && paAmt.sizeUsd === 10000, "guard: amount=10000 maps to sizeUsd 10000 (not the $1000 default)");
+  ok(parseGuardArgs((k) => ({ token: "NVDAc", sizeUsd: 250, amount: 10000 } as any)[k]).sizeUsd === 250, "guard: explicit sizeUsd wins over amount");
+  ok(parseGuardArgs((k) => ({ token: "NVDAc", amountUsd: 5000 } as any)[k]).sizeUsd === 5000 && parseGuardArgs((k) => ({ token: "NVDAc" } as any)[k]).sizeUsd === 1000, "guard: amountUsd alias and $1000 default still work");
   ok(parseGuardArgs(() => null).error !== null && parseGuardArgs((k) => (k === "token" ? "NVDAc" : k === "sizeUsd" ? "500000" : null)).error !== null && parseGuardArgs((k) => (k === "token" ? "NVDAc" : k === "okBps" ? "-1" : null)).error !== null, "guard: rejects missing token, oversize, negative thresholds");
   ok(paidRoute("https://x/api/x402/guard")?.amount === "2000" && paidRoute("https://x/api/x402/check/NVDAc")?.amount === "5000" && paidRoute("https://x/api/x402/snapshot")?.amount === "10000", "guard: paid route $0.002, existing prices unchanged");
   const bz: any = bazaarExtensions("https://x/api/x402/guard");
@@ -546,5 +552,61 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   const srcTxt2 = (await import("node:fs")).readFileSync(new URL("../src/dashboard/server.ts", import.meta.url), "utf8");
   ok(!/REPORT_SIGNING_KEY\b[^\n]*(console|log|JSON\.stringify)/.test(srcTxt2) && /gate\(X402, req\.headers, resourceUrl, guardPaid/.test(srcTxt2) && srcTxt2.indexOf("451") < srcTxt2.indexOf("signedIf(body, sg)"), "report: key is never logged, gate order and 451 before the signing routes unchanged");
   ok(paidRoute("/api/x402/guard")?.amount === "2000" && paidRoute("/api/x402/guard/batch")?.amount === "10000", "report: paid prices unchanged");
+}
+{ // MCP freemium, discovery files, ticker cache, check_swap amount alias
+  const { handleMcpAsync } = await import("../src/api/mcp.js");
+  ok(MCP_HANDSHAKE.has("initialize") && MCP_HANDSHAKE.has("tools/list") && MCP_HANDSHAKE.has("ping") && !MCP_HANDSHAKE.has("tools/call"), "mcp: handshake methods are listed; tools/call is not");
+  ok(MCP_FREE_TOOLS.has("check_swap") && MCP_FREE_TOOLS.has("get_fair_value") && !MCP_FREE_TOOLS.has("check_swaps") && !MCP_FREE_TOOLS.has("get_exit_curve"), "mcp: basic tools are free; batch and exit curve are not");
+  ok(mcpProKind("check_swaps", {}) === "batch_guard" && mcpProKind("get_exit_curve", { token: "NVDAc" }) === "exit_curve" && mcpProKind("check_swap", { signed: true }) === "signed_verdict" && mcpProKind("check_swap", { amount: 10000 }) === null, "mcp: pro kinds; unsigned check_swap stays free");
+  ok(mcpFreePerDay({}) === 30 && mcpFreePerDay({ MCP_FREE_PER_DAY: "12" }) === 12 && mcpFreePerDay({ MCP_FREE_PER_DAY: "-1" }) === 30, "mcp: MCP_FREE_PER_DAY default 30, configurable");
+  const wall = { cfg: x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" }), origin: "https://nav.test", overFree: false, used: 0, limit: 30 };
+  const batch = mcpPaywallPayload("check_swaps", { tokens: ["NVDAc", "AAPLc:sell"] }, wall)!;
+  ok(batch.paymentRequired && batch.reason === "pro_capability" && batch.x402.path === "/api/x402/guard/batch" && batch.x402.priceAtomic === "10000" && batch.x402.payTo === PAY && /tokens=/.test(batch.x402.url), "mcp: check_swaps converts to paid /api/x402/guard/batch");
+  const exitP = mcpPaywallPayload("get_exit_curve", { token: "NVDAc" }, wall)!;
+  ok(exitP.x402.path === "/api/x402/guard/exit-curve" && exitP.x402.priceUsd === 0.005 && exitP.capability === "exit_curve", "mcp: get_exit_curve converts to paid exit-curve");
+  const sigP = mcpPaywallPayload("check_swap", { token: "NVDAc", signed: true, amount: 10000 }, wall)!;
+  ok(sigP.capability === "signed_verdict" && /signed=1/.test(sigP.x402.url) && /sizeUsd=10000/.test(sigP.x402.url), "mcp: signed check_swap converts and keeps amount as sizeUsd");
+  ok(mcpPaywallPayload("initialize" as any, {}, wall) === null, "mcp: unknown/handshake names are not consumed as free tools");
+  let took = 0;
+  const freeWall = { ...wall, takeFree: () => { took++; } };
+  ok(mcpPaywallPayload("get_gap", { symbol: "NVDAc" }, freeWall) === null && took === 1, "mcp: a free tool under quota runs and consumes one slot");
+  const over = mcpPaywallPayload("get_fair_value", { symbol: "NVDAc" }, { ...wall, overFree: true, used: 30, limit: 30 })!;
+  ok(over.reason === "free_quota_exceeded" && over.x402.path === "/api/x402/fair/NVDAc" && over.freeTier.remaining === 0, "mcp: over daily cap converts basic reads to paid fair");
+  ok(mcpPaywallPayload("check_swap", { token: "NVDAc", amount: 10000 }, { ...wall, overFree: true, used: 30 })!.x402.path === "/api/x402/guard", "mcp: over-quota check_swap points at paid guard");
+  const init = handleMcp({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, { snap: () => snap, origin: "https://x", corporate: () => null, badges: () => ({}), paywall: { ...wall, overFree: true } });
+  ok(init.json.result.protocolVersion === "2025-06-18" && init.json.result.serverInfo.version, "mcp: initialize stays free even when the daily cap is exhausted");
+  const listed = handleMcp({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { snap: () => snap, origin: "https://x", corporate: () => null, badges: () => ({}), paywall: { ...wall, overFree: true } });
+  ok(listed.json.result.tools.length === TOOLS.length, "mcp: tools/list stays free and unmetered");
+  const ping = handleMcp({ jsonrpc: "2.0", id: 3, method: "ping" }, { snap: () => snap, origin: "https://x", corporate: () => null, badges: () => ({}), paywall: { ...wall, overFree: true } });
+  ok(ping.status === 200 && ping.json.result && Object.keys(ping.json.result).length === 0, "mcp: ping stays free");
+  const blockedExit: any = await handleMcpAsync({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "get_exit_curve", arguments: { symbol: "NVDAc" } } }, { snap: () => snap, origin: "https://nav.test", corporate: () => null, badges: () => ({}), paywall: wall, ext: { exitCurve: async () => ({ shouldNot: "run" }), quote: async () => ({}), checks: () => ({}), session: () => ({}), afterHours: () => ({}), proof: () => ({}) } });
+  ok(blockedExit.json.result.structuredContent.paymentRequired === true && blockedExit.json.result.structuredContent.x402.path === "/api/x402/guard/exit-curve", "mcp: get_exit_curve with paywall returns conversion, does not run the curve");
+  let guardArgs: any = null;
+  const gAmt: any = await handleMcpAsync({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "check_swap", arguments: { token: "NVDAc", amount: 10000 } } }, { snap: () => snap, origin: "https://x", corporate: () => null, badges: () => ({}), ext: { guard: async (a: any) => { guardArgs = a; return { verdict: "ok", sizeUsd: a.sizeUsd }; }, quote: async () => ({}), checks: () => ({}), session: () => ({}), afterHours: () => ({}), proof: () => ({}) } });
+  ok(guardArgs?.sizeUsd === 10000 && gAmt.json.result.structuredContent.sizeUsd === 10000, "mcp: check_swap(amount=10000) forwards sizeUsd 10000, not 1000");
+  const dc = x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" });
+  const o = "https://navigator-stocks.up.railway.app";
+  const payto: any = x402Payto(dc, o);
+  ok(payto.version === 1 && payto.domain === "navigator-stocks.up.railway.app" && payto.network === "eip155:8453" && payto.asset === "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" && payto.payTo[0].address === PAY && payto.manifest.endsWith("/.well-known/x402") && !JSON.stringify(payto).includes("PRIVATE"), "payto.json: address, Base USDC, manifest pointer; no secrets");
+  ok((x402Payto(x402Config({}), o) as any).payTo.length === 0 && (x402Payto(x402Config({}), o) as any).status !== "live", "payto.json: empty payTo when treasury is unset");
+  const rb = robotsTxt();
+  ok(/^User-agent: \*/m.test(rb) && /Allow: \/openapi\.json/.test(rb) && /Allow: \/\.well-known\//.test(rb) && /Allow: \/mcp/.test(rb) && /Allow: \/llms\.txt/.test(rb), "robots.txt allows public docs and manifests");
+  ok(paidRoute("/api/x402/guard/exit-curve")?.kind === "exit-curve" && paidRoute("/api/x402/guard/exit-curve")?.amount === "5000", "paid route: exit-curve is $0.005");
+  const od: any = openapiDoc(dc, o);
+  ok(od.paths["/api/x402/guard/exit-curve"]?.get?.["x-payment-info"]?.price?.amount === "0.005000" && od.paths["/.well-known/x402-payto.json"] && od.paths["/robots.txt"], "openapi: exit-curve paid + payto + robots listed");
+  const info = paymentInfo(dc) as any;
+  ok(info.paidEndpoints.includes("/api/x402/guard") && info.paidEndpoints.includes("/api/x402/guard/exit-curve") && info.pricesUsd["/api/x402/guard/batch"] === 0.01, "paymentInfo lists guard, batch and exit-curve");
+  const cache = new TtlCache<number>(50, 8);
+  cache.set("a", 1); ok(cache.get("a") === 1 && cache.getOrSet("a", () => 99) === 1, "ttl cache: hit");
+  await new Promise((r) => setTimeout(r, 60));
+  ok(cache.get("a") === undefined && cache.getOrSet("a", () => 2) === 2, "ttl cache: expires");
+  let now = new Date("2026-12-20T23:59:00Z");
+  const day = new DailyCounter(100, () => now);
+  ok(day.peek("ip") === 0 && day.take("ip") === 1 && day.take("ip") === 2 && day.peek("ip") === 2, "daily counter: increments");
+  now = new Date("2026-12-21T00:00:01Z");
+  ok(day.peek("ip") === 0 && day.take("ip") === 1, "daily counter: resets at UTC midnight");
+  ok((TOOLS as any[]).find((t) => t.name === "check_swap").inputSchema.properties.amount?.type === "number", "mcp: check_swap schema advertises amount as a sizeUsd alias");
+  const srcTxt3 = (await import("node:fs")).readFileSync(new URL("../src/dashboard/server.ts", import.meta.url), "utf8");
+  ok(srcTxt3.indexOf("451") < srcTxt3.indexOf("handleMcpAsync") && /blockedCountries/.test(srcTxt3) && /mcpOpenForBlocked/.test(srcTxt3), "geo: US block and MCP handshake exemption are still in front of tools/call");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);

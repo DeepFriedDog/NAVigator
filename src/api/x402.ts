@@ -48,9 +48,9 @@ export function requirements(c: X402Cfg, amount?: string) {
   return { scheme: "exact", network: c.network, amount: amount ?? c.amount, asset: u.asset, payTo: c.payTo, maxTimeoutSeconds: c.maxTimeoutSeconds, extra: { name: u.name, version: u.version } };
 }
 /** Prices (USDC atomic, 6 decimals) for paid shovel routes. Fair keeps the server default (X402_PRICE_ATOMIC / 1000 = $0.001). */
-export const X402_ROUTE_AMOUNT = { check: "5000", snapshot: "10000", afterhours: "5000", guard: "2000", guardBatch: "10000" } as const;
+export const X402_ROUTE_AMOUNT = { check: "5000", snapshot: "10000", afterhours: "5000", guard: "2000", guardBatch: "10000", exitCurve: "5000" } as const;
 
-export type PaidKind = "fair-list" | "fair-symbol" | "check" | "snapshot" | "afterhours" | "guard" | "guard-batch";
+export type PaidKind = "fair-list" | "fair-symbol" | "check" | "snapshot" | "afterhours" | "guard" | "guard-batch" | "exit-curve";
 export interface PaidRoute { kind: PaidKind; amount: string; symbol?: string }
 
 function pathnameOf(resourceUrl: string): string {
@@ -71,6 +71,7 @@ export function paidRoute(resourceUrl: string, fairAmount = "1000"): PaidRoute |
     if (path === "/api/x402/afterhours" || path === "/api/x402/afterhours/") return { kind: "afterhours", amount: X402_ROUTE_AMOUNT.afterhours };
     if (path === "/api/x402/guard" || path === "/api/x402/guard/") return { kind: "guard", amount: X402_ROUTE_AMOUNT.guard };
     if (path === "/api/x402/guard/batch" || path === "/api/x402/guard/batch/") return { kind: "guard-batch", amount: X402_ROUTE_AMOUNT.guardBatch };
+    if (path === "/api/x402/guard/exit-curve" || path === "/api/x402/guard/exit-curve/") return { kind: "exit-curve", amount: X402_ROUTE_AMOUNT.exitCurve };
   } catch { /* ignore malformed URLs */ }
   return null;
 }
@@ -90,6 +91,7 @@ const BAZAAR_DESC_SNAPSHOT = `Batch snapshot of all ${COVERAGE_TEXT}. Each row: 
 const BAZAAR_DESC_AFTERHOURS = "Weekend and after-hours board for Coinbase tokenized stocks on Base. Official NAV feeds are 24/5 and hold the last close; Aerodrome still trades. Returns a confidence and staleness summary, live 24/7 fair vs pool gaps, and historical closed-hours sample counts. Query: days (1-14). Not available to US persons.";
 const BAZAAR_DESC_GUARD = "Swap guard for a Coinbase tokenized stock on Base: one call before an Aerodrome swap that answers ok, warn or block with reasons. Compares the executable price at your USD size with 24/7 Hyperliquid fair value, flags thin pools, closed-market stale references, perp-feed issues, pools that cannot fill and fair-value-only tokens, and suggests a limit price. Defaults: ok up to 50 bps worse than fair, warn up to 150, block above (override with okBps, warnBps). Query: token, side, sizeUsd, optional expectedPrice, maxSlippageBps. Price-quality check only, not investment advice. Not available to US persons.";
 const BAZAAR_DESC_GUARD_BATCH = "Batch swap guard for an agent's tokenized-stock basket on Base: up to 10 items (TOKEN[:buy|sell][:usd]) in one call, each answered ok, warn or block with reasons, the executable Aerodrome price at that size vs 24/7 fair value, a suggested limit and the Proof of Stock issuer / look-alike check. Query: tokens, optional side, sizeUsd, okBps, warnBps. Price-quality check only, not investment advice. Not available to US persons.";
+const BAZAAR_DESC_EXIT = "Exit curve for a Coinbase tokenized stock on Base: executable Aerodrome price vs 24/7 fair value at $100, $1k, $10k and $50k (sell by default) and the largest size that stays within the ok threshold. Query: token, optional side, okBps, warnBps. Price-quality check only, not investment advice. Not available to US persons.";
 
 const BAZAAR_EXAMPLE_ROW = {
   symbol: "NVDAc",
@@ -229,6 +231,16 @@ const GUARD_QUERY = {
     maxSlippageBps: { type: "string", description: "Optional tolerance in bps: vs expectedPrice when given, otherwise replaces the ok band vs fair." },
     okBps: { type: "string", description: "Override the ok threshold (bps worse than fair). Default 50." },
     warnBps: { type: "string", description: "Override the warn threshold (bps worse than fair); above it is block. Default 150." },
+    amount: { type: "string", description: "Alias of sizeUsd (USD). Agents that pass amount (as on get_net_quote) are accepted." },
+  },
+  required: ["token"],
+};
+const EXIT_QUERY = {
+  properties: {
+    token: { type: "string", description: "Tokenized stock: token symbol (NVDAc), plain ticker (NVDA or $NVDA) or token address." },
+    side: { type: "string", enum: ["buy", "sell"], description: "sell (default) = exit cost; buy = entry cost." },
+    okBps: { type: "string", description: "Override the ok threshold (bps worse than fair). Default 50." },
+    warnBps: { type: "string", description: "Override the warn threshold (bps worse than fair). Default 150." },
   },
   required: ["token"],
 };
@@ -266,6 +278,7 @@ function routeDescription(route: PaidRoute | null): string {
   if (route.kind === "snapshot") return BAZAAR_DESC_SNAPSHOT;
   if (route.kind === "guard") return BAZAAR_DESC_GUARD;
   if (route.kind === "guard-batch") return BAZAAR_DESC_GUARD_BATCH;
+  if (route.kind === "exit-curve") return BAZAAR_DESC_EXIT;
   return BAZAAR_DESC_AFTERHOURS;
 }
 
@@ -275,6 +288,7 @@ function routeTags(route: PaidRoute | null): string[] {
   if (route?.kind === "afterhours") return ["stocks", "fair-value", "base", "after-hours"];
   if (route?.kind === "guard") return ["stocks", "fair-value", "base", "pre-trade", "swap-guard"];
   if (route?.kind === "guard-batch") return ["stocks", "fair-value", "base", "pre-trade", "swap-guard", "batch"];
+  if (route?.kind === "exit-curve") return ["stocks", "fair-value", "base", "pre-trade", "swap-guard", "exit-curve"];
   return ["stocks", "fair-value", "base"];
 }
 
@@ -326,6 +340,9 @@ export function bazaarExtensions(resourceUrl: string): Record<string, unknown> {
   if (route.kind === "guard-batch") {
     return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: { tokens: "NVDAc,AAPLc:sell", sizeUsd: "1000" } }, output: { type: "json", example: { count: 1, counts: { ok: 1, warn: 0, block: 0, error: 0 }, results: [BAZAAR_EXAMPLE_GUARD], maxItems: 10 } } }, schema: httpGetSchema({ queryParamsSchema: GUARD_BATCH_QUERY }) } };
   }
+  if (route.kind === "exit-curve") {
+    return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: { token: "NVDAc", side: "sell" } }, output: { type: "json", example: { symbol: "NVDAc", side: "sell", curve: [{ usd: 100, level: "ok" }, { usd: 1000, level: "ok" }, { usd: 10000, level: "warn" }, { usd: 50000, level: "block" }], maxSizeWithinOk: { usd: 3200, basis: "bracketed", summary: "about $3,200 stays within 50 bps of fair" } } } }, schema: httpGetSchema({ queryParamsSchema: EXIT_QUERY }) } };
+  }
   if (route.kind === "snapshot") {
     return { bazaar: { info: { input: { type: "http", method: "GET", queryParams: {} }, output: { type: "json", example: BAZAAR_EXAMPLE_SNAPSHOT } }, schema: httpGetSchema({ queryParamsSchema: NO_QUERY }) } };
   }
@@ -351,7 +368,23 @@ export const unb64 = <T = any>(s: string): T => JSON.parse(Buffer.from(s, "base6
 /** Public description of the payment state for docs / response bodies. */
 export function paymentInfo(c: X402Cfg) {
   if (!c.payTo) return { status: "coming soon", x402: false, freeTier: `${c.freePerMin} calls per minute per IP`, note: c.pending ? `Pay-per-call over x402 (USDC on Base): treasury is set, ${c.pending}.` : "Pay-per-call over x402 (USDC on Base) switches on once the treasury address is configured." };
-  return { status: "live", x402: true, version: 2, scheme: "exact", network: c.network, asset: USDC[c.network].asset, priceAtomic: c.amount, priceUsd: Number(c.amount) / 1e6, payTo: c.payTo, paidEndpoints: ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/snapshot", "/api/x402/afterhours"], pricesUsd: { "/api/x402/fair": Number(c.amount) / 1e6, "/api/x402/fair/{symbol}": Number(c.amount) / 1e6, "/api/x402/check/{symbol}": 0.005, "/api/x402/snapshot": 0.01, "/api/x402/afterhours": 0.005 }, freePerMin: c.freePerMin, freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402; /api/check/{symbol}: 2 calls per minute per IP, then 402` };
+  const usd = (a: string) => Number(a) / 1e6;
+  return {
+    status: "live", x402: true, version: 2, scheme: "exact", network: c.network, asset: USDC[c.network].asset,
+    priceAtomic: c.amount, priceUsd: usd(c.amount), payTo: c.payTo,
+    paidEndpoints: ["/api/x402/fair", "/api/x402/fair/{symbol}", "/api/x402/check/{symbol}", "/api/x402/guard", "/api/x402/guard/batch", "/api/x402/guard/exit-curve", "/api/x402/snapshot", "/api/x402/afterhours"],
+    pricesUsd: {
+      "/api/x402/fair": usd(c.amount), "/api/x402/fair/{symbol}": usd(c.amount),
+      "/api/x402/check/{symbol}": usd(X402_ROUTE_AMOUNT.check),
+      "/api/x402/guard": usd(X402_ROUTE_AMOUNT.guard),
+      "/api/x402/guard/batch": usd(X402_ROUTE_AMOUNT.guardBatch),
+      "/api/x402/guard/exit-curve": usd(X402_ROUTE_AMOUNT.exitCurve),
+      "/api/x402/snapshot": usd(X402_ROUTE_AMOUNT.snapshot),
+      "/api/x402/afterhours": usd(X402_ROUTE_AMOUNT.afterhours),
+    },
+    freePerMin: c.freePerMin,
+    freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402; /api/check/{symbol}: 2/min then 402; MCP basic tools: see MCP_FREE_PER_DAY`,
+  };
 }
 
 function sameReq(a: any, r: any) {
