@@ -47,7 +47,7 @@ import { paidCalls } from "../treasury/paid-calls.js";
 import { hip3TakerBps } from "../paper/costs.js";
 import { VERSION } from "../version.js";
 import { freeMode, freeModeInfo } from "../api/free-mode.js";
-import { UsageStore, hashCaller, shouldLogPath, usageKind, usagePageHtml } from "../api/usage.js";
+import { UsageStore, applyHeaders, hashCaller, hasPaymentResponse, shouldLogPath, usageKind, usagePageHtml } from "../api/usage.js";
 import { verdictForTx } from "../api/verdict.js";
 
 const cfg = loadConfig();
@@ -65,7 +65,6 @@ const stats = CODE && SUFFIX ? new AttributionStats(cfg, rpc, CODE, SUFFIX, PERS
 if (stats && process.env.STATS_SCAN !== "0") { const loop = async () => { await stats.sync(); setTimeout(loop, cfg.stats.pollSeconds * 1000); }; loop(); }
 
 const X402 = x402Config();
-const FREE = freeMode();
 const usage = new UsageStore(path.join(PERSIST_DIR, "usage"));
 // Signed guard reports (opt-in): the Ed25519 private key only ever lives in this environment variable; with no key results stay unsigned.
 const signer = new ReportSigner(process.env.REPORT_SIGNING_KEY, process.env.REPORT_SIGNING_KEY_ID);
@@ -122,7 +121,11 @@ function readBody(req: http.IncomingMessage, max = 16_384): Promise<string> {
   return new Promise((resolve, reject) => { let b = ""; req.on("data", (c) => { b += c; if (b.length > max) { reject(new Error("body too large")); req.destroy(); } }); req.on("end", () => resolve(b)); req.on("error", reject); });
 }
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, Mcp-Session-Id, MCP-Protocol-Version", "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS" };
-const sendX = (res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", ...CORS, ...headers }); res.end(body); };
+const sendX = (res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}, type = "application/json") => {
+  applyHeaders(res, { "Content-Type": type, "Cache-Control": "no-store", ...CORS, ...headers });
+  res.writeHead(code);
+  res.end(body);
+};
 /** Static discovery documents change only when origin/config does; ticker payloads are short-lived. */
 const docsCache = new TtlCache<string>(60_000, 32);
 const fairCache = new TtlCache<any>(10_000, 200);
@@ -309,11 +312,16 @@ async function runVerdict(hash: string) {
     hlInfo: cfg.hyperliquid.info,
   });
 }
-const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
+const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => {
+  applyHeaders(res, { "Content-Type": type, "Cache-Control": "no-store" });
+  res.writeHead(code);
+  res.end(body);
+};
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   const t0 = Date.now();
+  const FREE = freeMode();
   let mcpMethod: string | null = null;
   let mcpTool: string | null = null;
   if (shouldLogPath(url.pathname)) {
@@ -325,7 +333,7 @@ http.createServer(async (req, res) => {
           mcpMethod, mcpTool, ua, callerId: hashCaller(clientIp(req)),
           kind: usageKind(mcpMethod),
           paymentAttached: hasPaymentHeader(req),
-          paymentSettled: !!(res.getHeader("payment-response") || res.getHeader("PAYMENT-RESPONSE")),
+          paymentSettled: hasPaymentResponse(res),
           status: res.statusCode, latencyMs: Date.now() - t0,
         });
       } catch { /* never fail a response because of the log */ }
@@ -346,7 +354,7 @@ http.createServer(async (req, res) => {
       // Streamable HTTP: a GET that asks for an SSE stream gets 405 (stateless server, never streams); any other GET/HEAD gets a small info body.
       if (String(req.headers.accept ?? "").includes("text/event-stream")) return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless, no SSE stream)" }), { Allow: "POST" });
       const o = origin(req);
-      return sendX(res, 200, docsCache.getOrSet("mcp-info:" + o + VERSION, () => JSON.stringify({ name: "navigator-fair-value", title: "NAVigator fair value", version: VERSION, freeMode: FREE, transport: "streamable-http", stateless: true, method: "POST JSON-RPC 2.0 to this URL", tools: "/api/mcp/tools", openapi: o + "/openapi.json", repository: "https://github.com/DeepFriedDog/NAVigator" })), { Allow: "GET, HEAD, POST, OPTIONS" });
+      return sendX(res, 200, docsCache.getOrSet("mcp-info:" + o + VERSION + ":fm" + FREE, () => JSON.stringify({ name: "navigator-fair-value", title: "NAVigator fair value", version: VERSION, freeMode: FREE, transport: "streamable-http", stateless: true, method: "POST JSON-RPC 2.0 to this URL", tools: "/api/mcp/tools", openapi: o + "/openapi.json", repository: "https://github.com/DeepFriedDog/NAVigator" })), { Allow: "GET, HEAD, POST, OPTIONS" });
     }
   }
   const { cc, via } = country(req, url);
@@ -584,7 +592,7 @@ http.createServer(async (req, res) => {
     } });
     return r.json ? sendX(res, r.status, JSON.stringify(r.json)) : sendX(res, r.status, "");
   }
-  if (url.pathname === "/api/mcp/tools") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("mcp-tools:" + o + ":v" + VERSION, () => JSON.stringify({ endpoint: o + "/mcp", transport: "streamable-http", version: VERSION, freeMode: FREE, tools: TOOLS }))); }
+  if (url.pathname === "/api/mcp/tools") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("mcp-tools:" + o + ":v" + VERSION + ":fm" + FREE, () => JSON.stringify({ endpoint: o + "/mcp", transport: "streamable-http", version: VERSION, freeMode: FREE, tools: TOOLS }))); }
   const verdictPath = url.pathname.match(/^\/api\/verdict(?:\/tx\/([^/]+))?$/);
   if (verdictPath && (req.method === "GET" || req.method === "HEAD")) {
     if (over("verdict:" + ip, 20)) return sendX(res, 429, JSON.stringify({ error: "rate limited: 20 verdicts per minute" }));
@@ -728,4 +736,4 @@ http.createServer(async (req, res) => {
     return void res.end(fs.readFileSync(p));
   }
   send(res, 404, JSON.stringify({ error: "not found" }));
-}).listen(PORT, () => console.log(`dashboard on http://localhost:${PORT} (live collector: ${LIVE ? "on" : "off"}; freeMode: ${FREE}; v${VERSION})`));
+}).listen(PORT, () => console.log(`dashboard on http://localhost:${PORT} (live collector: ${LIVE ? "on" : "off"}; freeMode: ${freeMode()}; v${VERSION})`));

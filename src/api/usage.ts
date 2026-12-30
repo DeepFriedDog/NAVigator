@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
 
 export type UsageKind = "handshake" | "tool_call" | "http";
@@ -64,6 +65,25 @@ export function shouldLogPath(pathname: string): boolean {
   if (p.startsWith("/icons/") || p.startsWith("/fonts/") || p.startsWith("/assets/")) return false;
   if (/\.(css|js|png|svg|ico|woff2?|map|jpg|webp)$/i.test(p)) return false;
   return true;
+}
+
+/**
+ * Node does not expose headers passed only to writeHead() via getHeader().
+ * Always setHeader first so the usage log (and anything else) can read them after the response is sent.
+ */
+export function applyHeaders(res: ServerResponse, headers: Record<string, string | number | readonly string[]>) {
+  for (const [k, v] of Object.entries(headers)) {
+    if (v == null || v === "") continue;
+    res.setHeader(k, v);
+  }
+}
+
+/** True when this response carried an x402 PAYMENT-RESPONSE (settlement). Case-insensitive. */
+export function hasPaymentResponse(res: ServerResponse): boolean {
+  const v = res.getHeader("payment-response");
+  if (v == null) return false;
+  if (Array.isArray(v)) return v.some((x) => String(x).length > 0);
+  return String(v).length > 0;
 }
 
 const ymd = (t: number) => new Date(t).toISOString().slice(0, 10);

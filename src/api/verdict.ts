@@ -70,10 +70,11 @@ export function swapsFromLogs(
   return out;
 }
 
-/** Guard-style price grade: +cost = worse than fair (buy paid more / sell received less). */
+/** Guard-style price grade: +cost = worse than fair (buy paid more / sell received less). usdDiff is qty × signed price gap, not sizeUsd × bps/fair. */
 export function gradeVsFair(side: "buy" | "sell", px: number, fair: number, sizeUsd: number, okBps = GUARD_DEFAULTS.okBps, warnBps = GUARD_DEFAULTS.warnBps) {
   const costVsFairBps = r1((side === "buy" ? px / fair - 1 : 1 - px / fair) * 1e4)!;
-  const usdDiff = r6(sizeUsd * costVsFairBps / 1e4);
+  const qty = px > 0 ? sizeUsd / px : 0;
+  const usdDiff = r6((side === "buy" ? px - fair : fair - px) * qty);
   const t = guardThresholds({ okBps, warnBps });
   const priceVerdict = costVsFairBps > t.warnBps ? "block" as const : costVsFairBps > t.okBps ? "warn" as const : "ok" as const;
   return { costVsFairBps, betterVsFairBps: betterVsFairBps(side, px, fair), usdDiff, priceVerdict, okBps: t.okBps, warnBps: t.warnBps };

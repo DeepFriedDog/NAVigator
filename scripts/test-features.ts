@@ -636,6 +636,10 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(FREE_UNTIL_DEFAULT === "2027-01-31" && freeUntil({}) === "2027-01-31" && freeUntil({ FREE_UNTIL: "2027-06-01" }) === "2027-06-01", "free mode: until date default and override");
   ok(freeMode({ FREE_MODE: "1" }, new Date("2028-01-01")) === true && freeMode({ FREE_MODE: "0" }, new Date("2026-12-30")) === false, "free mode: explicit 1/0 wins over the date");
   ok(freeMode({}, new Date("2026-12-30T12:00:00Z")) === true && freeMode({}, new Date("2027-01-31T23:00:00Z")) === true && freeMode({}, new Date("2027-02-01T00:00:01Z")) === false, "free mode: default on through 2027-01-31 UTC, off after");
+  const srvSrc = fsx.readFileSync(new URL("../src/dashboard/server.ts", import.meta.url), "utf8");
+  const [beforeHandler, ...handlerRest] = srvSrc.split("http.createServer");
+  const handlerSrc = handlerRest.join("http.createServer");
+  ok(!/\bconst FREE = freeMode\(\)/.test(beforeHandler) && /const FREE = freeMode\(\)/.test(handlerSrc) && /freeModeInfo\(\)/.test(handlerSrc), "free mode: evaluated per request (and /api/meta), not once at process start");
   const wall = { cfg: x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" }), origin: "https://nav.test", overFree: false, used: 0, limit: 30, freeMode: true };
   ok(mcpPaywallPayload("check_swaps", { tokens: ["NVDAc"] }, wall) === null && mcpPaywallPayload("get_exit_curve", { token: "NVDAc" }, wall) === null && mcpPaywallPayload("check_swap", { token: "NVDAc", signed: true }, wall) === null, "mcp: freeMode skips pro conversion (batch, exit, signed)");
   ok(mcpPaywallPayload("get_fair_value", { symbol: "NVDAc" }, { ...wall, overFree: true }) === null, "mcp: freeMode does not convert over-quota basic tools");
@@ -646,7 +650,7 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok(vrun.json.result.structuredContent.verdict === "ok" && vrun.json.result.structuredContent.tx.startsWith("0xab"), "mcp: check_executed_swap forwards the hash");
 }
 {
-  const { classifyUa, hashCaller, shouldLogPath, usageKind, UsageStore } = await import("../src/api/usage.js");
+  const { classifyUa, hashCaller, shouldLogPath, usageKind, UsageStore, applyHeaders, hasPaymentResponse } = await import("../src/api/usage.js");
   ok(classifyUa("GlamaBot/1.0") === "bot" && classifyUa("KitScout/0.1") === "bot" && classifyUa("AgentNative") === "bot" && classifyUa("Faceabot") === "bot" && classifyUa("UptimeRobot/2.0") === "bot" && classifyUa("") === "bot", "usage: directory scanners, uptime probes and empty UA are bots");
   ok(classifyUa("claude-code/1.0") === "likely-real" && classifyUa("Mozilla/5.0 Bankr") === "likely-real" && classifyUa("curl/8.0") === "likely-real", "usage: agent SDKs and curl are likely-real, not crawlers");
   ok(hashCaller("1.2.3.4") === hashCaller("1.2.3.4") && hashCaller("1.2.3.4") !== hashCaller("5.6.7.8") && hashCaller("1.2.3.4").length === 16 && !/1\.2\.3\.4/.test(hashCaller("1.2.3.4")), "usage: caller id is a stable truncated hash, never the raw IP");
@@ -659,6 +663,34 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   const sum = store.summary();
   ok(sum.today.requests === 2 && sum.today.toolCalls === 1 && sum.today.handshake === 1 && sum.today.bots === 1 && sum.today.likelyReal === 1 && sum.week.byTool.check_swap === 1, "usage: summary counts handshake, tool calls, bots and per-tool");
   ok(!JSON.stringify(sum).includes("9.9.9.9") && !JSON.stringify(sum).includes("8.8.8.8"), "usage: summary never contains raw IPs");
+  const http = await import("node:http");
+  await new Promise<void>((resolve, reject) => {
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/writehead-only") {
+        res.writeHead(200, { "PAYMENT-RESPONSE": "settled-via-writeHead", "Content-Type": "text/plain" });
+        res.end(hasPaymentResponse(res) ? "visible" : "hidden");
+        return;
+      }
+      applyHeaders(res, { "PAYMENT-RESPONSE": "settled-via-setHeader", "Content-Type": "text/plain" });
+      res.writeHead(200);
+      res.end(hasPaymentResponse(res) ? "visible" : "hidden");
+    });
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as any).port;
+      const get = (path: string) => new Promise<string>((resv, rej) => {
+        http.get({ host: "127.0.0.1", port, path }, (r) => { let b = ""; r.on("data", (c) => { b += c; }); r.on("end", () => resv(b)); }).on("error", rej);
+      });
+      (async () => {
+        try {
+          const hidden = await get("/writehead-only");
+          const shown = await get("/setheader");
+          ok(hidden === "hidden", "usage: writeHead-only PAYMENT-RESPONSE is not visible to getHeader (Node)");
+          ok(shown === "visible", "usage: setHeader then writeHead makes PAYMENT-RESPONSE visible to getHeader");
+        } catch (e) { reject(e); return; }
+        srv.close(() => resolve());
+      })().catch(reject);
+    });
+  });
 }
 {
   const AUTO = "0xeda6e1203f26d0e68a0d57c10317ae03a093d776", PAYAPI = "0x171d8021b98c53dcbb3c9c30cbbbeb1b01850fca", SCOUT = "0xa1d1c0cf717402ff3651aa4873ccf96410b01978";
@@ -680,9 +712,13 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
 {
   const { gradeVsFair, swapsFromLogs, poolIndex, SWAP_TOPIC } = await import("../src/api/verdict.js");
   const g = gradeVsFair("buy", 100.05, 100, 1000);
-  ok(g.priceVerdict === "ok" && g.costVsFairBps === 5 && Math.abs(g.usdDiff! - 0.5) < 1e-6 && g.betterVsFairBps === -5, "verdict: 5 bps worse buy is ok; usdDiff is size × bps");
+  ok(g.priceVerdict === "ok" && g.costVsFairBps === 5 && Math.abs(g.usdDiff! - (1000 / 100.05) * 0.05) < 1e-8 && g.betterVsFairBps === -5, "verdict: 5 bps worse buy is ok; usdDiff is qty × (px − fair)");
   ok(gradeVsFair("buy", 101, 100, 1000).priceVerdict === "warn" && gradeVsFair("sell", 98, 100, 500).priceVerdict === "block", "verdict: 100 bps worse = warn, 200 bps worse sell = block");
   ok(gradeVsFair("sell", 100.4, 100, 1000).costVsFairBps === -40, "verdict: sell above fair is better (negative cost)");
+  const far = gradeVsFair("buy", 200, 100, 1000);
+  ok(far.costVsFairBps === 10_000 && Math.abs(far.usdDiff! - 500) < 1e-8, "verdict: buy 5 tokens at $200 vs fair $100 is $500 overpay, not $1000 (qty × gap, not sizeUsd × bps/fair)");
+  const sold = gradeVsFair("sell", 50, 100, 250);
+  ok(sold.costVsFairBps === 5000 && Math.abs(sold.usdDiff! - 250) < 1e-8, "verdict: sell 5 tokens at $50 vs fair $100 is $250 shortfall");
   const pool = "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC";
   const { encodeEventTopics, encodeAbiParameters, parseAbiParameters } = await import("viem");
   // amount0 = +1000e6 USDC in (pool received USDC = buy), amount1 = -8e8 stock out
