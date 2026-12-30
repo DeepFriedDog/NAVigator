@@ -50,11 +50,13 @@ Every stock at once, to find the cheapest: `curl -s https://navigator-stocks.up.
 
 ## Swap guard: one call before a swap
 
-`GET /api/guard?token=NVDAc&side=buy&sizeUsd=1000` (free, 10/min per IP; paid twin `GET /api/x402/guard`, $0.002 USDC; MCP tool `check_swap`) answers `verdict` ok / warn / block with `reasons[]` ({code, level, text}), `fairValue`, `executable` (avgPx and `costVsFairBps` at that size, + = worse than fair), `pool`, `session` and `suggestedLimitPrice`. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill; thin pools, US market closed (fair from the 24/7 perp, official NAV held), perp feed issues, pending dividends and fair-value-only tokens add warn reasons. Override with `okBps`, `warnBps`; pass `expectedPrice` and/or `maxSlippageBps` to check against your own price. `proofOfStock` carries Proof of Stock's issuer-list / look-alike answer (listed, not_listed, look_alike or unknown) and, for buys, its pre-buy allow / deny / unknown at that size: report unknown as unknown, never as verified. It is a price-quality check: report the verdict and reasons, never as a recommendation to trade.
+`GET /api/guard?token=NVDAc&side=buy&sizeUsd=1000` (free during the distribution test, 10/min then 429; otherwise 10/min then 402; paid twin `GET /api/x402/guard`, $0.002 USDC; MCP tool `check_swap`) answers `verdict` ok / warn / block with `reasons[]` ({code, level, text}), `fairValue`, `executable` (avgPx and `costVsFairBps` at that size, + = worse than fair), `pool`, `session` and `suggestedLimitPrice`. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill; thin pools, US market closed (fair from the 24/7 perp, official NAV held), perp feed issues, pending dividends and fair-value-only tokens add warn reasons. Override with `okBps`, `warnBps`; pass `expectedPrice` and/or `maxSlippageBps` to check against your own price. `proofOfStock` carries Proof of Stock's issuer-list / look-alike answer (listed, not_listed, look_alike or unknown) and, for buys, its pre-buy allow / deny / unknown at that size: report unknown as unknown, never as verified. It is a price-quality check: report the verdict and reasons, never as a recommendation to trade.
+
+After a fill: `GET /api/verdict/tx/{hash}` or MCP `check_executed_swap` (always free) grades the executed Aerodrome price vs fair value at that block.
 
 Exit curve: `GET /api/guard/exit-curve?token=NVDAc&side=sell` (free, 6/min per IP; MCP tool `get_exit_curve`) returns `curve[]` (executable `avgPx`, `costVsFairBps`, `priceImpactBps`, `level` at $100, $1k, $10k and $50k) and `maxSizeWithinOk` (the largest tested size within the ok threshold, bracketed, not exact). Each guard result also carries `navCheck`: fair and executable price vs the official NAV, and whether a NAV hold is expected (US market closed) or looks stale.
 
-Signed reports: add `signed=1` to the HTTP guard or batch guard to get `report` {sha256, sig, keyId, signedAt, alg}: an Ed25519 signature over the SHA-256 of the canonical JSON (sorted keys, no whitespace) of the result, public key at `/.well-known/navigator-report-key.json`. MCP `signed: true` converts to the paid HTTP route instead of signing in the MCP response. It proves what NAVigator answered and when; it is not advice. Unsigned with a `reportNote` if the server has no key. Verify snippets are in the README. `check_swap` size is `sizeUsd` or `amount` (USD).
+Signed reports: add `signed=1` to the HTTP guard or batch guard to get `report` {sha256, sig, keyId, signedAt, alg}: an Ed25519 signature over the SHA-256 of the canonical JSON (sorted keys, no whitespace) of the result, public key at `/.well-known/navigator-report-key.json`. During the distribution test MCP `signed: true` signs on MCP; after `FREE_MODE=0` it converts to the paid HTTP route instead of signing in the MCP response. It proves what NAVigator answered and when; it is not advice. Unsigned with a `reportNote` if the server has no key. Verify snippets are in the README. `check_swap` size is `sizeUsd` or `amount` (USD).
 
 Batch: `GET /api/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500&sizeUsd=1000` (free, 2/min per IP; paid twin `GET /api/x402/guard/batch`, $0.01 USDC; MCP tool `check_swaps`) checks up to 10 swaps (items `TOKEN[:buy|sell][:usd]`) in one call and returns `counts` {ok, warn, block, error} plus one guard result per item. Proof of Stock's issuer check is included per item; its per-swap pre-buy check is not (use the single guard for that).
 
@@ -119,13 +121,12 @@ So:
 ## MCP (alternative to curl)
 
 Remote MCP server, Streamable HTTP, no key: `https://navigator-stocks.up.railway.app/mcp`.
-Handshake (`initialize`, `ping`, `tools/list`) is unlimited. `get_proof` is always free (not counted,
-keeps `tx`). Basic single-ticker tools (`get_gap`, `get_fair_value`, unsigned `check_swap`,
-`get_net_quote`, `get_trade_checks`, `get_market_session`, `get_after_hours`, `get_swap_link`,
-`list_stocks`) are free up to 30 calls per IP per UTC day (`MCP_FREE_PER_DAY`). `check_swap`
-accepts `sizeUsd` or `amount` (USD). `check_swaps`, `get_exit_curve` and `check_swap` with
-`signed: true` return an MCP tool error (`isError: true`) whose text is a structured x402 conversion
-(paid HTTP endpoint, price, PAYMENT-SIGNATURE details) instead of running on MCP.
+Handshake (`initialize`, `ping`, `tools/list`) is unlimited. During the distribution test
+(until 2027-01-31) **every tool is free** (rate-limited): `check_swaps`, `get_exit_curve`,
+signed `check_swap`, and `check_executed_swap` (grade a filled Base tx vs fair value) all run
+on MCP. After that, `get_proof` and `check_executed_swap` stay free; basic tools cap at 30/IP/UTC
+day; `check_swaps`, `get_exit_curve` and signed `check_swap` convert to paid `/api/x402/*` HTTP.
+`check_swap` accepts `sizeUsd` or `amount` (USD). x402 HTTP twins always accept payment.
 
 ## Limits and payment
 

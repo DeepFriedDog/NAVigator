@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="theme-color" content="#0A0D13"/>
+<title>NAVigator · paid calls</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="stylesheet" href="/tokens.css"/>
+<link rel="stylesheet" href="/app.css"/>
+<style>
+main{max-width:980px;margin:0 auto;padding:24px 20px 64px}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}
+.kpi{background:var(--c-inset);border:1px solid var(--c-line);border-radius:12px;padding:12px}
+.kpi .v{font:var(--t-num-lg);margin-top:4px}
+table{width:100%;border-collapse:collapse;font:var(--t-small)}
+th{font:var(--t-cap);color:var(--c-text-3);text-align:left;padding:8px 10px;border-bottom:1px solid var(--c-line)}
+td{padding:8px 10px;border-bottom:1px solid var(--c-line)}
+.r{text-align:right}
+.tag{font:500 11px/1 var(--f-mono);padding:3px 6px;border-radius:6px;border:1px solid var(--c-line-strong);color:var(--c-text-2)}
+.tag.out{color:var(--c-ok);border-color:#1E5A4C}
+.tag.auto{color:var(--c-warn);border-color:var(--c-warn-line)}
+.tag.team{color:var(--c-text-3)}
+@media(max-width:700px){.kpis{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs"><a href="/">Swap guard</a><a href="/usage">Usage</a><a href="/paid-calls" class="on">Paid calls</a></nav></div></header>
+<main>
+  <h1 style="font:650 24px/1.25 var(--f-sans);margin:16px 0 8px">x402 payments, read from Base</h1>
+  <p class="sub" id="note">Loading…</p>
+  <div class="kpis" id="kpis"></div>
+  <div class="card" style="margin-top:20px">
+    <h2 style="font:var(--t-h1);margin:0 0 8px">Recent</h2>
+    <table><thead><tr><th>When</th><th>From</th><th>Route</th><th class="r">USDC</th><th>Bucket</th></tr></thead><tbody id="rows"></tbody></table>
+  </div>
+  <p class="cap" style="margin-top:24px">Outside = organic customers. Automated = directory verifiers and micropayment bots (never counted as traction). Team = builder test wallets. JSON: <a href="/api/paid-calls">/api/paid-calls</a></p>
+</main>
+<script src="/ui.js"></script>
+<script>
+fetch("/api/paid-calls").then(r => r.json()).then(d => {
+  if (!d.enabled) { $("note").textContent = d.reason || "Payments are not configured."; return; }
+  $("note").textContent = (d.method || "Read from Base.") + (d.error ? " Scan error: " + d.error : "");
+  $("kpis").innerHTML = [
+    ["Outside", d.outside?.calls ?? 0, (d.outside?.usdc ?? 0) + " USDC · " + (d.outside?.payers ?? 0) + " payers"],
+    ["Automated / verifier", d.automated?.calls ?? 0, (d.automated?.usdc ?? 0) + " USDC · never traction"],
+    ["Team tests", d.teamTest?.calls ?? 0, (d.teamTest?.usdc ?? 0) + " USDC · builder wallets"],
+  ].map(([k,v,s]) => `<div class="kpi"><div class="cap">${k}</div><div class="v">${v}</div><div class="cap">${esc(String(s))}</div></div>`).join("");
+  const tag = (b) => b === "outside" ? `<span class="tag out">outside</span>` : b === "automated" ? `<span class="tag auto">automated</span>` : `<span class="tag team">team</span>`;
+  $("rows").innerHTML = (d.recent || []).map(r => `<tr><td>${esc((r.time || "").replace("T"," ").slice(0,19))}</td><td class="mono">${esc(r.from)}</td><td>${esc(r.route || "")}${r.label ? `<div class="cap">${esc(r.label)}</div>` : ""}</td><td class="r">${r.usdc}</td><td>${tag(r.bucket)}${r.settledHere ? " · settled here" : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="sub">No paid calls yet.</td></tr>`;
+}).catch(() => { $("note").textContent = "Could not load /api/paid-calls."; });
+</script>
+</body></html>

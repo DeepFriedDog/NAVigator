@@ -45,6 +45,10 @@ import { PaperLp } from "../paper/lp-ledger.js";
 import { Treasury, nextBuyPlan } from "../treasury/treasury.js";
 import { paidCalls } from "../treasury/paid-calls.js";
 import { hip3TakerBps } from "../paper/costs.js";
+import { VERSION } from "../version.js";
+import { freeMode, freeModeInfo } from "../api/free-mode.js";
+import { UsageStore, applyHeaders, hashCaller, hasPaymentResponse, shouldLogPath, usageKind, usagePageHtml } from "../api/usage.js";
+import { verdictForTx } from "../api/verdict.js";
 
 const cfg = loadConfig();
 const PORT = Number(process.env.PORT || process.env.DASHBOARD_PORT || 8787);
@@ -61,6 +65,7 @@ const stats = CODE && SUFFIX ? new AttributionStats(cfg, rpc, CODE, SUFFIX, PERS
 if (stats && process.env.STATS_SCAN !== "0") { const loop = async () => { await stats.sync(); setTimeout(loop, cfg.stats.pollSeconds * 1000); }; loop(); }
 
 const X402 = x402Config();
+const usage = new UsageStore(path.join(PERSIST_DIR, "usage"));
 // Signed guard reports (opt-in): the Ed25519 private key only ever lives in this environment variable; with no key results stay unsigned.
 const signer = new ReportSigner(process.env.REPORT_SIGNING_KEY, process.env.REPORT_SIGNING_KEY_ID);
 const wantSigned = (v: unknown) => v === true || /^(1|true|yes)$/i.test(String(v ?? ""));
@@ -116,7 +121,11 @@ function readBody(req: http.IncomingMessage, max = 16_384): Promise<string> {
   return new Promise((resolve, reject) => { let b = ""; req.on("data", (c) => { b += c; if (b.length > max) { reject(new Error("body too large")); req.destroy(); } }); req.on("end", () => resolve(b)); req.on("error", reject); });
 }
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, Mcp-Session-Id, MCP-Protocol-Version", "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS" };
-const sendX = (res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", ...CORS, ...headers }); res.end(body); };
+const sendX = (res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}, type = "application/json") => {
+  applyHeaders(res, { "Content-Type": type, "Cache-Control": "no-store", ...CORS, ...headers });
+  res.writeHead(code);
+  res.end(body);
+};
 /** Static discovery documents change only when origin/config does; ticker payloads are short-lived. */
 const docsCache = new TtlCache<string>(60_000, 32);
 const fairCache = new TtlCache<any>(10_000, 200);
@@ -288,25 +297,64 @@ async function runGuardBatch(items: ReturnType<typeof parseGuardBatch>["items"])
   await Promise.all([worker(), worker(), worker(), worker()]);
   return { count: results.length, counts: summarizeBatch(results), results, maxItems: GUARD_BATCH_MAX, note: "Same checks as the single swap guard, per item. Proof of Stock issuer / look-alike checks are included; its per-swap pre-buy check is not (call the single guard for that).", disclaimer: "Price-quality check only: compares executable prices with fair value. Not investment advice.", timestamp: new Date().toISOString() };
 }
-const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
+function enrichPool(symbol: string) {
+  const n = current().snap?.names?.find((x: any) => x.symbol === symbol);
+  if (!n) return null;
+  return { stockIsToken1: n.poolMeta?.stockIsToken1, dec0: n.poolMeta?.dec0, dec1: n.poolMeta?.dec1, multiplier: n.multiplier ?? null, token: n.token };
+}
+async function runVerdict(hash: string) {
+  return verdictForTx(hash, {
+    client: rpc as any,
+    names: cfg.names.map((n) => ({ symbol: n.symbol, pool: n.pool, token: n.token, hlCoin: n.hlCoin })),
+    holidays: cfg.usMarketHolidays,
+    enrich: enrichPool,
+    fairAt: (sym, t, tol) => store.fairAt(sym, t, tol),
+    hlInfo: cfg.hyperliquid.info,
+  });
+}
+const send = (res: http.ServerResponse, code: number, body: string, type = "application/json") => {
+  applyHeaders(res, { "Content-Type": type, "Cache-Control": "no-store" });
+  res.writeHead(code);
+  res.end(body);
+};
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
+  const t0 = Date.now();
+  const FREE = freeMode();
+  let mcpMethod: string | null = null;
+  let mcpTool: string | null = null;
+  if (shouldLogPath(url.pathname)) {
+    res.on("finish", () => {
+      try {
+        const ua = String(req.headers["user-agent"] ?? "");
+        usage.record({
+          ts: t0, route: url.pathname, method: req.method ?? "GET",
+          mcpMethod, mcpTool, ua, callerId: hashCaller(clientIp(req)),
+          kind: usageKind(mcpMethod),
+          paymentAttached: hasPaymentHeader(req),
+          paymentSettled: hasPaymentResponse(res),
+          status: res.statusCode, latencyMs: Date.now() - t0,
+        });
+      } catch { /* never fail a response because of the log */ }
+    });
+  }
   if (url.pathname === "/healthz") return send(res, 200, JSON.stringify({ ok: true }));
   // Discovery documents describe the service and return no market data, so they are served before the geo-block.
+  const discOpt = { freeMode: FREE };
   if (req.method === "GET" || req.method === "HEAD") {
     const dp = url.pathname;
-    if (dp === "/openapi.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("openapi:" + o, () => JSON.stringify(openapiDoc(X402, o), null, 2)), { "Cache-Control": "public, max-age=300" }); }
-    if (dp === "/.well-known/x402" || dp === "/.well-known/x402.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("x402:" + o, () => JSON.stringify(x402Manifest(X402, o), null, 2)), { "Cache-Control": "public, max-age=300" }); }
+    if (dp === "/openapi.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("openapi:" + o + ":fm" + FREE, () => JSON.stringify(openapiDoc(X402, o, discOpt), null, 2)), { "Cache-Control": "public, max-age=300" }); }
+    if (dp === "/.well-known/x402" || dp === "/.well-known/x402.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("x402:" + o + ":fm" + FREE, () => JSON.stringify(x402Manifest(X402, o, discOpt), null, 2)), { "Cache-Control": "public, max-age=300" }); }
     if (dp === "/.well-known/x402-payto.json") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("payto:" + o, () => JSON.stringify(x402Payto(X402, o), null, 2)), { "Cache-Control": "public, max-age=300" }); }
     if (dp === "/robots.txt") return sendX(res, 200, docsCache.getOrSet("robots", () => robotsTxt()), { "Cache-Control": "public, max-age=3600" }, "text/plain; charset=utf-8");
     if (dp === "/.well-known/navigator-report-key.json") { const d = signer.publicDoc(origin(req)); return d ? sendX(res, 200, docsCache.getOrSet("report-key:" + origin(req), () => JSON.stringify(d, null, 2)), { "Cache-Control": "public, max-age=300" }) : sendX(res, 404, JSON.stringify({ error: "report signing is not configured on this server" })); }
-    if (dp === "/llms.txt") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("llms:" + o, () => llmsTxt(X402, o)), { "Cache-Control": "public, max-age=300" }, "text/plain; charset=utf-8"); }
+    if (dp === "/llms.txt") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("llms:" + o + ":fm" + FREE, () => llmsTxt(X402, o, discOpt)), { "Cache-Control": "public, max-age=300" }, "text/plain; charset=utf-8"); }
     if (dp === "/mcp") {
       // Streamable HTTP: a GET that asks for an SSE stream gets 405 (stateless server, never streams); any other GET/HEAD gets a small info body.
       if (String(req.headers.accept ?? "").includes("text/event-stream")) return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless, no SSE stream)" }), { Allow: "POST" });
       const o = origin(req);
-      return sendX(res, 200, docsCache.getOrSet("mcp-info:" + o, () => JSON.stringify({ name: "navigator-fair-value", title: "NAVigator fair value", transport: "streamable-http", stateless: true, method: "POST JSON-RPC 2.0 to this URL", tools: "/api/mcp/tools", openapi: o + "/openapi.json", repository: "https://github.com/DeepFriedDog/NAVigator" })), { Allow: "GET, HEAD, POST, OPTIONS" });
+      return sendX(res, 200, docsCache.getOrSet("mcp-info:" + o + VERSION + ":fm" + FREE, () => JSON.stringify({ name: "navigator-fair-value", title: "NAVigator fair value", version: VERSION, freeMode: FREE, transport: "streamable-http", stateless: true, method: "POST JSON-RPC 2.0 to this URL", tools: "/api/mcp/tools", openapi: o + "/openapi.json", repository: "https://github.com/DeepFriedDog/NAVigator" })), { Allow: "GET, HEAD, POST, OPTIONS" });
     }
   }
   const { cc, via } = country(req, url);
@@ -391,7 +439,9 @@ http.createServer(async (req, res) => {
   if (batchPaid || url.pathname === "/api/guard/batch") {
     if (batchPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
     const resourceUrl = origin(req) + "/api/x402/guard/batch";
-    const g = await gate(X402, req.headers, resourceUrl, batchPaid || over("guardb:" + ip, 2));
+    const overBatch = over("guardb:" + ip, 2);
+    if (FREE && !batchPaid && overBatch) return sendX(res, 429, JSON.stringify({ error: "rate limited: batch guard is 2 requests per minute" }));
+    const g = await gate(X402, req.headers, resourceUrl, batchPaid || (!FREE && overBatch));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     // validated after the gate so an unpaid discovery probe gets the 402; a paid call with bad input is never settled
     const sg = wantSigned(url.searchParams.get("signed"));
@@ -430,7 +480,9 @@ http.createServer(async (req, res) => {
   if (guardPaid || url.pathname === "/api/guard") {
     if (guardPaid && !X402.payTo) return sendX(res, 404, JSON.stringify({ error: "x402 payments are not configured on this server", payments: paymentInfo(X402) }));
     const resourceUrl = origin(req) + (guardPaid ? url.pathname : "/api/x402/guard");
-    const g = await gate(X402, req.headers, resourceUrl, guardPaid || over("guard:" + ip, 10));
+    const overGuard = over("guard:" + ip, 10);
+    if (FREE && !guardPaid && overGuard) return sendX(res, 429, JSON.stringify({ error: "rate limited: guard is 10 requests per minute" }));
+    const g = await gate(X402, req.headers, resourceUrl, guardPaid || (!FREE && overGuard));
     if (g.kind === "deny") return sendX(res, g.status, JSON.stringify(g.body), g.headers);
     // validated after the gate so an unpaid discovery probe gets the 402; a paid call with bad input is never settled
     const sg = wantSigned(url.searchParams.get("signed"));
@@ -515,26 +567,42 @@ http.createServer(async (req, res) => {
     }
     return sendX(res, 200, JSON.stringify(body));
   }
-  // 3. MCP server for agents (Bankr, Claude, any MCP client). Handshake is unmetered; basic tools share a per-IP daily free cap.
+  // 3. MCP server for agents (Bankr, Claude, any MCP client). Handshake is unmetered; basic tools share a per-IP daily free cap unless FREE_MODE is on.
   if (url.pathname === "/mcp") {
     if (req.method === "GET") return sendX(res, 405, JSON.stringify({ error: "POST JSON-RPC to this endpoint (MCP Streamable HTTP, stateless)" }), { Allow: "POST" });
     if (req.method !== "POST") return sendX(res, 405, JSON.stringify({ error: "method not allowed" }), { Allow: "POST" });
     let body: any; try { body = JSON.parse((req as any).__mcpBody ?? await readBody(req)); } catch { return sendX(res, 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })); }
+    mcpMethod = typeof body?.method === "string" ? body.method : null;
+    mcpTool = mcpMethod === "tools/call" ? String(body?.params?.name ?? "") || null : null;
     const o = origin(req);
+    if (mcpMethod === "tools/call" && over("mcp-call:" + ip, 30)) {
+      return sendX(res, 200, JSON.stringify({ jsonrpc: "2.0", id: body?.id ?? null, result: { content: [{ type: "text", text: JSON.stringify({ error: "rate limited: 30 MCP tool calls per minute per IP" }, null, 1) }], isError: true } }));
+    }
     const used = mcpDay.peek(ip);
-    const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, paywall: { cfg: X402, origin: o, overFree: used >= MCP_DAY, used, limit: MCP_DAY, takeFree: () => { mcpDay.take(ip); } }, ext: {
+    const r = await handleMcpAsync(body, { snap: liveSnap, origin: o, corporate: corporateOf, badges: badgesOf, freeMode: FREE, paywall: { cfg: X402, origin: o, overFree: used >= MCP_DAY, used, limit: MCP_DAY, takeFree: () => { mcpDay.take(ip); }, freeMode: FREE }, ext: {
       quote: async (a: any) => { const u = new URL(o + "/api/swap/quote"); u.searchParams.set("symbol", a.symbol); u.searchParams.set("side", a.side === "sell" ? "sell" : "buy"); u.searchParams.set("amount", String(a.amount)); const q = (await swapQuote(u)).body; return { symbol: q.symbol, side: q.side, fair: q.fair, avgPx: q.quote.avgPx, amountOut: q.quote.amountOutHuman, net: q.net, session: q.session, checks: q.checks, swapUrl: `${o}/swap?symbol=${encodeURIComponent(q.symbol)}&side=${q.side}&amount=${encodeURIComponent(String(a.amount))}` }; },
       checks: (n: any) => tradeChecks(badgesOf(n), { paused: !!n.paused }),
       guardBatch: async (args: any) => { const b = parseGuardBatch((k) => (k === "tokens" && Array.isArray(args?.tokens) ? args.tokens.join(",") : args?.[k])); if (b.error) throw new Error(b.error); return signedIf(await runGuardBatch(b.items), wantSigned(args?.signed)); },
       guard: async (args: any) => { const a = parseGuardArgs((k) => args?.[k]); if (a.error) throw new Error(a.error); return signedIf(await runGuard(a), wantSigned(args?.signed)); },
       exitCurve: async (args: any) => { if (over("exit:" + ip, 6) || over("exit:all", 90)) throw new Error("rate limited: exit curve is 6 calls per minute"); const a = parseExitArgs((k) => args?.[k === "token" ? "token" : k] ?? (k === "token" ? args?.symbol : undefined)); if (a.error) throw new Error(a.error); return runExitCurve(a); },
+      verdict: (tx: string) => runVerdict(tx),
       session: () => sessionBadge(current().snap),
       afterHours: (days: number) => { const { snap } = current(); const history = Object.fromEntries(cfg.names.map((x) => [x.symbol, store.query(x.symbol, days * 24).rows])); const ps: any = paper.summary(); const b = afterHoursBoard({ fills: fills ? fills.board(1000).fills : [], history, snap, paperClosed: ps?.bySession?.closed ?? null, days }); return { ...b, fills: { ...b.fills, rows: b.fills.rows.slice(0, 10) }, now: b.now.slice(0, 10), pools: b.pools.slice(0, 10) }; },
       proof: (tx?: string) => { const all: any[] = fills ? fills.board(1000).fills : []; const rows = all.filter((f) => !tx || f.tx.toLowerCase() === tx.toLowerCase()).slice(0, 10).map((f) => ({ ...proofOf(f), url: `${o}/proof?tx=${f.tx}`, card: `${o}/api/proof/card.png?tx=${f.tx}` })); return { count: rows.length, rows }; },
     } });
     return r.json ? sendX(res, r.status, JSON.stringify(r.json)) : sendX(res, r.status, "");
   }
-  if (url.pathname === "/api/mcp/tools") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("mcp-tools:" + o, () => JSON.stringify({ endpoint: o + "/mcp", transport: "streamable-http", tools: TOOLS }))); }
+  if (url.pathname === "/api/mcp/tools") { const o = origin(req); return sendX(res, 200, docsCache.getOrSet("mcp-tools:" + o + ":v" + VERSION + ":fm" + FREE, () => JSON.stringify({ endpoint: o + "/mcp", transport: "streamable-http", version: VERSION, freeMode: FREE, tools: TOOLS }))); }
+  const verdictPath = url.pathname.match(/^\/api\/verdict(?:\/tx\/([^/]+))?$/);
+  if (verdictPath && (req.method === "GET" || req.method === "HEAD")) {
+    if (over("verdict:" + ip, 20)) return sendX(res, 429, JSON.stringify({ error: "rate limited: 20 verdicts per minute" }));
+    const hash = verdictPath[1] || url.searchParams.get("tx") || url.searchParams.get("hash") || "";
+    if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) return sendX(res, 400, JSON.stringify({ error: "tx must be a 0x-prefixed 32-byte Base transaction hash", hint: "/api/verdict/tx/0x… or /api/verdict?tx=0x…" }));
+    try { return sendX(res, 200, JSON.stringify(await runVerdict(hash))); }
+    catch (e: any) { return sendX(res, e?.status ?? 400, JSON.stringify({ error: String(e?.message ?? e).slice(0, 200) })); }
+  }
+  if (url.pathname === "/api/usage") return sendX(res, 200, JSON.stringify(usage.summary()), { "Cache-Control": "public, max-age=15" });
+  if (url.pathname === "/usage") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); return void res.end(usagePageHtml()); }
   // 2. Below-fair alerts (no accounts, no personal data)
   if (url.pathname === "/api/alerts" && req.method === "POST") {
     if (over("alert-new:" + ip, 5)) return sendX(res, 429, JSON.stringify({ error: "rate limited; try again in a minute" }));
@@ -636,11 +704,11 @@ http.createServer(async (req, res) => {
     return sendX(res, 200, JSON.stringify({ ...board, confidence: afterHoursConfidence(board, snap) }));
   }
   if (url.pathname === "/api/meta") {
-    return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
+    return send(res, 200, JSON.stringify({ phase: 1, readOnly: true, version: VERSION, freeMode: freeModeInfo(), builderCode: CODE, dataSuffix: SUFFIX, names: cfg.names, blockedCountries: cfg.geo.blockedCountries, revertHints: REVERT_HINTS, swap: { enabled: !!SUFFIX, router: cfg.swap.router, metaQuoter: cfg.swap.metaQuoter, usdc: cfg.swap.usdc, defaultSlippageBps: cfg.swap.defaultSlippageBps, maxSlippageBps: cfg.swap.maxSlippageBps, maxUsd: cfg.swap.maxUsd, chainId: cfg.chainId } }));
   }
   // One main page (swap guard + coverage + developers). Fair Swap (/swap) and proof pages (/proof) stay; every retired page
   // redirects (301) to the main page or its section, so old links and bookmarks never 404. The JSON APIs are unchanged.
-  const RETIRED: Record<string, string> = { "/history": "#coverage", "/alerts": "#coverage", "/fills": "", "/afterhours": "", "/paper": "", "/paper-lp": "", "/agents": "#developers", "/stats": "#developers", "/treasury": "#developers", "/paid-calls": "#developers" };
+  const RETIRED: Record<string, string> = { "/history": "#coverage", "/alerts": "#coverage", "/fills": "", "/afterhours": "", "/paper": "", "/paper-lp": "", "/agents": "#developers", "/stats": "#developers", "/treasury": "#developers" };
   const rp = url.pathname.replace(/\.html$/, "").replace(/\/$/, "") || "/";
   if (rp in RETIRED || url.pathname === "/index.html") {
     const sym = url.searchParams.get("symbol");
@@ -658,7 +726,7 @@ http.createServer(async (req, res) => {
     res.writeHead(n ? 200 : 404, { ...hdr, "Content-Type": "text/html; charset=utf-8" }); return void res.end(embedHtml(sym, row, o, origin(req)));
   }
   if (url.pathname === "/favicon.ico" || url.pathname === "/favicon.svg") { res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" }); return void res.end(fs.readFileSync(path.join(PUB, "favicon.svg"))); }
-  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html" };
+  const pages: Record<string, string> = { "/": "index.html", "/swap": "swap.html", "/paid-calls": "paid-calls.html" };
   if (url.pathname === "/skill.md" || url.pathname === "/skills/navigator/SKILL.md") { const f = path.join(ROOT, "skills", "navigator", "SKILL.md"); if (fs.existsSync(f)) return sendX(res, 200, fs.readFileSync(f, "utf8"), {}, "text/markdown; charset=utf-8"); }
   const file = pages[url.pathname] ?? url.pathname.slice(1);
   const p = path.join(PUB, path.normalize(file).replace(/^(\.\.[\/\\])+/, ""));
@@ -668,4 +736,4 @@ http.createServer(async (req, res) => {
     return void res.end(fs.readFileSync(p));
   }
   send(res, 404, JSON.stringify({ error: "not found" }));
-}).listen(PORT, () => console.log(`dashboard on http://localhost:${PORT} (live collector: ${LIVE ? "on" : "off"})`));
+}).listen(PORT, () => console.log(`dashboard on http://localhost:${PORT} (live collector: ${LIVE ? "on" : "off"}; freeMode: ${freeMode()}; v${VERSION})`));

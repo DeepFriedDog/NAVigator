@@ -53,7 +53,7 @@ table.ep code{word-break:normal;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="#guard" class="on">Swap guard</a><a href="#coverage">Coverage</a><a href="#developers">Developers</a><a href="/swap">Fair Swap</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
+<header class="top"><div class="top-in"><a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="7" fill="#18202C" stroke="#3A4558"/><path d="M5 15.5h16" stroke="#E9EDF3" stroke-width="1.6" stroke-linecap="round"/><path d="M13 5.5l3.2 8.2h-6.4z" fill="#4C8DFF"/><circle cx="13" cy="15.5" r="1.9" fill="#E9EDF3"/></svg>NAVigator</a><nav class="tabs" aria-label="Main"><a href="#guard" class="on">Swap guard</a><a href="#executed">Executed</a><a href="#coverage">Coverage</a><a href="#developers">Developers</a><a href="/swap">Fair Swap</a></nav><span class="spacer"></span><span class="live" id="status" title="Loading live data"><i></i>Loading…</span></div></header>
 <main>
 <section id="guard">
   <div class="hero-h"><h1>Check a swap before you make it</h1><p>Pick a Coinbase tokenized stock on Base, a side and a size. NAVigator quotes the Aerodrome pool at that size and compares the executable price with 24/7 fair value (Hyperliquid perp × share multiplier).</p></div>
@@ -68,6 +68,17 @@ table.ep code{word-break:normal;overflow-wrap:anywhere}
   </div>
 </section>
 
+<section class="blk" id="executed">
+  <div class="hero-h"><h1>Check a swap after it filled</h1><p>Paste a Base transaction hash. NAVigator finds Aerodrome swaps of covered tokenized stocks in that tx and grades the executed price against fair value at that block — the same ok / warn / block thresholds as the live guard. Use this to see what price an agent actually got.</p></div>
+  <div class="card">
+    <form class="gform" id="vf" autocomplete="off" style="grid-template-columns:1fr auto">
+      <div class="tk"><label for="vhash">Transaction hash</label><input id="vhash" placeholder="0x…" spellcheck="false" /></div>
+      <div class="go"><button type="submit" id="vchk">Grade fill</button></div>
+    </form>
+    <div id="vout"></div>
+  </div>
+</section>
+
 <section class="blk" id="coverage">
   <div class="secth"><div><h2>Coverage</h2><div class="sub" id="covsub">Loading…</div></div><input id="q" type="search" placeholder="Search tokens" aria-label="Search tokens" /></div>
   <div class="covwrap"><table class="cov"><thead><tr><th>Token</th><th class="r">Fair value</th><th class="r hide-m">Pool mid</th><th>Pool vs fair</th><th class="hide-m">Pool</th></tr></thead><tbody id="covb"></tbody></table></div>
@@ -75,7 +86,7 @@ table.ep code{word-break:normal;overflow-wrap:anywhere}
 </section>
 
 <section class="blk" id="developers">
-  <div class="secth"><div><h2>Developers</h2><div class="sub">Same checks over HTTP, MCP and x402 (pay per call in USDC on Base). Not available to US persons.</div></div></div>
+  <div class="secth"><div><h2>Developers</h2><div class="sub">Same checks over HTTP and MCP. Guard routes and MCP tools are free during the distribution test (until 2027-01-31), rate-limited; x402 twins still accept USDC on Base. Not available to US persons.</div></div></div>
   <div class="dev">
     <div class="card"><table class="ep" id="eps"><tbody><tr><td>Loading…</td><td></td></tr></tbody></table>
       <div class="traction" id="traction"></div>
@@ -83,7 +94,7 @@ table.ep code{word-break:normal;overflow-wrap:anywhere}
     <div class="card"><div class="cap" style="margin-bottom:8px">MCP config (Streamable HTTP, free, read-only)</div><pre class="cfg" id="mcpcfg"></pre><button class="ghost copy" id="cp" type="button">Copy</button>
       <div class="cap" style="margin:16px 0 8px">Paid guard (answers 402 with x402 payment requirements)</div><pre class="cfg" id="curl"></pre>
       <div class="cap" style="margin:16px 0 8px">Embed: live badge or card for any covered token</div><p style="margin:0 0 8px"><img id="badgeimg" alt="NAVigator badge" height="20" /></p><pre class="cfg" id="embed"></pre>
-      <div class="links"><a class="pill" href="https://github.com/DeepFriedDog/NAVigator">GitHub</a><a class="pill" href="/openapi.json">OpenAPI</a><a class="pill" href="/llms.txt">llms.txt</a><a class="pill" href="/.well-known/x402">x402 manifest</a><a class="pill" href="/skill.md">Agent skill</a><a class="pill" href="/api/paid-calls">Paid calls (JSON)</a></div>
+      <div class="links"><a class="pill" href="https://github.com/DeepFriedDog/NAVigator">GitHub</a><a class="pill" href="/openapi.json">OpenAPI</a><a class="pill" href="/llms.txt">llms.txt</a><a class="pill" href="/.well-known/x402">x402 manifest</a><a class="pill" href="/skill.md">Agent skill</a><a class="pill" href="/paid-calls">Paid calls</a><a class="pill" href="/usage">Usage</a></div>
     </div>
   </div>
 </section>
@@ -116,6 +127,7 @@ async function check() {
   try {
     const r = await fetch(`/api/guard?token=${encodeURIComponent(token)}&side=${side}&sizeUsd=${size}`);
     const g = await r.json();
+    if (r.status === 429) { out.innerHTML = `<div class="banner warn">Rate limited (10 checks a minute). Try again shortly.</div>`; return; }
     if (r.status === 402) { out.innerHTML = `<div class="banner warn">Free checks are limited to 10 a minute. Try again shortly, or use the paid route below.</div>`; return; }
     if (!r.ok) { out.innerHTML = `<div class="banner warn">${esc(g.error || "Check failed")}</div>`; return; }
     render(g);
@@ -177,21 +189,55 @@ $("covb").onclick = (e) => { const tr = e.target.closest("tr[data-s]"); if (!tr)
 async function developers() {
   const mcp = { mcpServers: { navigator: { type: "http", url: O + "/mcp" } } };
   $("mcpcfg").textContent = JSON.stringify(mcp, null, 2);
-  $("curl").textContent = `curl -i "${O}/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000"\n# batch, up to 10 swaps:\ncurl -i "${O}/api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500"`;
+  let freeOn = false;
+  try { const meta = await fetch("/api/meta").then(r => r.json()); freeOn = !!meta.freeMode?.on; } catch { }
+  $("curl").textContent = freeOn
+    ? `curl -s "${O}/api/guard?token=NVDAc&side=buy&sizeUsd=1000"\n# post-swap verdict:\ncurl -s "${O}/api/verdict/tx/0x…"\n# x402 twin still accepts payment:\ncurl -i "${O}/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000"`
+    : `curl -i "${O}/api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000"\n# batch, up to 10 swaps:\ncurl -i "${O}/api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500"`;
   $("badgeimg").src = O + "/badge/NVDAc.svg";
   $("embed").textContent = `![NAVigator NVDAc](${O}/badge/NVDAc.svg)\n<iframe src="${O}/embed/NVDAc" width="440" height="230" style="border:0"></iframe>`;
   $("cp").onclick = async () => { try { await navigator.clipboard.writeText($("mcpcfg").textContent); $("cp").textContent = "Copied"; setTimeout(() => $("cp").textContent = "Copy", 1500); } catch { } };
   const usdc = (a) => "$" + (Number(a) / 1e6).toString();
   let paid = [];
   try { const m = await fetch("/.well-known/x402").then(r => r.json()); paid = (m.resources || []).map(r => ({ path: new URL(r.resource).pathname.replace(/\/NVDAc$/, "/{symbol}"), price: usdc(r.accepts?.[0]?.amount) })); } catch { }
-  const free = [["POST /mcp", "free · 12 tools incl. check_swap(s), get_exit_curve"], ["GET /api/guard", "free · 10/min, then 402"], ["GET /api/guard/batch", "free · 2/min, then 402"], ["GET /api/guard/exit-curve", "free · 6/min"], ["GET /badge/{symbol}.svg", "free · embeddable"], ["GET /api/fair/{symbol}", "free tier, then 402"]];
+  const free = freeOn
+    ? [["POST /mcp", "free during test · all tools, rate-limited"], ["GET /api/guard", "free during test · 10/min, then 429"], ["GET /api/guard/batch", "free during test · 2/min, then 429"], ["GET /api/verdict/tx/{hash}", "free · grade a filled swap"], ["GET /api/guard/exit-curve", "free · 6/min"], ["GET /badge/{symbol}.svg", "free · embeddable"], ["GET /api/fair/{symbol}", "free tier, then 402"]]
+    : [["POST /mcp", "freemium · 13 tools incl. check_swap(s), get_exit_curve, check_executed_swap"], ["GET /api/guard", "free · 10/min, then 402"], ["GET /api/guard/batch", "free · 2/min, then 402"], ["GET /api/verdict/tx/{hash}", "free · grade a filled swap"], ["GET /api/guard/exit-curve", "free · 6/min"], ["GET /badge/{symbol}.svg", "free · embeddable"], ["GET /api/fair/{symbol}", "free tier, then 402"]];
   $("eps").innerHTML = `<tbody>${paid.map(p => `<tr><td><code>GET ${esc(p.path)}</code></td><td>${p.price} USDC</td></tr>`).join("")}${free.map(f => `<tr><td><code>${f[0]}</code></td><td>${f[1]}</td></tr>`).join("")}</tbody>`;
   try {
     const c = await fetch("/api/paid-calls").then(r => r.json());
-    if (c.enabled) $("traction").innerHTML = `Paid x402 calls from outside wallets: <b>${c.outside?.calls ?? 0}</b> (${fmt(c.outside?.usdc ?? 0, 3)} USDC). Team test calls (${c.teamTest?.calls ?? 0}) are excluded. Read from Base \u00b7 <a href="/api/paid-calls">JSON</a>`;
+    if (c.enabled) $("traction").innerHTML = `Paid x402 calls from outside wallets: <b>${c.outside?.calls ?? 0}</b> (${fmt(c.outside?.usdc ?? 0, 3)} USDC). Automated/verifier: ${c.automated?.calls ?? 0}. Team tests: ${c.teamTest?.calls ?? 0}. Neither automated nor team counts as traction. Read from Base \u00b7 <a href="/paid-calls">page</a> \u00b7 <a href="/api/paid-calls">JSON</a>`;
   } catch { }
 }
+$("vf").onsubmit = async (e) => {
+  e.preventDefault();
+  const hash = $("vhash").value.trim();
+  const out = $("vout");
+  if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) { out.innerHTML = `<div class="banner warn">Enter a 0x transaction hash (32 bytes).</div>`; return; }
+  $("vchk").disabled = true; out.style.opacity = .55;
+  try {
+    const r = await fetch("/api/verdict/tx/" + hash);
+    const g = await r.json();
+    if (!r.ok) { out.innerHTML = `<div class="banner warn">${esc(g.error || "Could not grade this tx")}</div>`; return; }
+    if (!g.swaps || !g.swaps.length) { out.innerHTML = `<div class="banner warn">${esc(g.note || "No covered stock swap in this transaction.")}</div>`; return; }
+    out.innerHTML = g.swaps.map(s => {
+      const cost = s.costVsFairBps;
+      const costTxt = cost == null ? "no fair value" : Math.abs(cost) < 0.05 ? "at fair" : cost > 0 ? `${fmt(cost, 1)} bps worse` : `${fmt(-cost, 1)} bps better`;
+      const usd = s.usdDiff == null ? "" : ` · ${s.usdDiff >= 0 ? "$" + fmt(s.usdDiff, 4) + " vs fair" : "$" + fmt(-s.usdDiff, 4) + " better"}`;
+      return `<div class="verdict ${s.verdict === "unknown" || s.verdict === "none" ? "warn" : s.verdict}" role="status"><div class="big">${ICON[s.verdict] || s.verdict.toUpperCase()}</div><div class="why">${esc(s.summary)}<small>${esc(s.symbol)} · ${s.side} $${fmt(s.sizeUsd, 2)} · ${esc(g.session?.label || "")} · ${esc(s.fairValue?.source || "no fair")} (${esc(s.fairValue?.confidence || "none")})</small></div></div>
+        <div class="kpis">
+          <div class="kpi"><div class="cap">Executed</div><div class="v">${px(s.executedPx)}</div><div class="s">${fmt(s.qty, 4)} tokens</div></div>
+          <div class="kpi"><div class="cap">Fair at block</div><div class="v">${px(s.fairValue?.price)}</div><div class="s">${esc(s.fairValue?.confidence || "")}</div></div>
+          <div class="kpi"><div class="cap">vs fair</div><div class="v">${cost == null ? "–" : sbps(cost) + " bps"}</div><div class="s">${costTxt}${usd}</div></div>
+          <div class="kpi"><div class="cap">Tx</div><div class="v" style="font-size:14px"><a href="${esc(g.url)}">Basescan</a></div><div class="s">block ${g.block}</div></div>
+        </div>`;
+    }).join("");
+  } catch { out.innerHTML = `<div class="banner warn">Could not reach the server.</div>`; }
+  finally { $("vchk").disabled = false; out.style.opacity = 1; }
+};
+
 coverage(); setInterval(coverage, 60_000); developers(); check();
+if (P.get("tx")) { $("vhash").value = P.get("tx"); location.hash = "executed"; $("vf").requestSubmit(); }
 </script>
 </body>
 </html>

@@ -25,6 +25,7 @@ data/recorder.log
 data/*.tmp
 data/history
 data/stats
+data/usage/
 
 # private strategy parameters (the edge) - never commit
 config/*.local.json
