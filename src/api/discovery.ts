@@ -12,6 +12,10 @@
  */
 import { requirements, X402_ROUTE_AMOUNT, USDC, type X402Cfg } from "./x402.js";
 import { COVERAGE, COVERAGE_TEXT, SYMBOL_FORMS } from "./coverage.js";
+import { VERSION } from "../version.js";
+import { FREE_UNTIL_DEFAULT } from "./free-mode.js";
+
+export interface DiscoveryOpt { freeMode?: boolean }
 
 const CONTACT = "wgx7pz4p@mail.grokbot.com";
 const EXAMPLE_SYMBOL = "NVDAc";
@@ -38,7 +42,7 @@ const noInputBody = { required: false, description: "No request body. This GET r
 const afterHoursQuery = { name: "days", in: "query", required: false, description: "Lookback in days for closed-hours pool samples, 1-14. Defaults to 7.", schema: { type: "string", example: "7" }, example: "7" };
 const jsonOut = (description: string) => ({ description, content: { "application/json": { schema: { type: "object", additionalProperties: true, description: "NAVigator JSON payload. See https://github.com/DeepFriedDog/NAVigator for field notes." } } } });
 
-export function openapiDoc(c: X402Cfg, origin: string): Record<string, unknown> {
+export function openapiDoc(c: X402Cfg, origin: string, opt: DiscoveryOpt = {}): Record<string, unknown> {
   const paths: Record<string, unknown> = {};
   if (c.payTo) {
     for (const d of paidDefs(c)) {
@@ -57,22 +61,34 @@ export function openapiDoc(c: X402Cfg, origin: string): Record<string, unknown> 
   paths["/api/fair"] = free("freeFairAll", "Fair value, free tier", `Same data as the paid fair route, free for ${c.freePerMin} calls per minute per IP, then 402.`);
   paths["/api/fair/" + EXAMPLE_SYMBOL] = free("freeFairOne", "Fair value for one stock, free tier", `Free for ${c.freePerMin} calls per minute per IP, then 402. Any covered symbol, plain ticker or token address works in place of ${EXAMPLE_SYMBOL} (/api/fair/{symbol}); ${COVERAGE.total} names covered.`, "/api/fair/{symbol}");
   paths["/api/check/" + EXAMPLE_SYMBOL] = free("freeCheck", "Pre-trade check, free tier", "Free for 2 calls per minute per IP, then 402. Any covered symbol with an Aerodrome pool (" + COVERAGE.withPool + " names), plain ticker or token address works in place of " + EXAMPLE_SYMBOL + " (/api/check/{symbol}).", "/api/check/{symbol}");
-  paths["/api/guard"] = free("freeGuard", "Swap guard, free tier", "Same as the paid swap guard (query: token, side, sizeUsd or amount, expectedPrice, maxSlippageBps, okBps, warnBps, signed), free for 10 calls per minute per IP, then 402. Add signed=1 for an Ed25519-signed report block (public key at /.well-known/navigator-report-key.json).");
+  paths["/api/guard"] = free("freeGuard", "Swap guard, free tier", opt.freeMode
+    ? `Same as the paid swap guard (query: token, side, sizeUsd or amount, expectedPrice, maxSlippageBps, okBps, warnBps, signed), free during the distribution test until ${FREE_UNTIL_DEFAULT} (10 calls per minute per IP, then 429). Add signed=1 for an Ed25519-signed report block. Paid twin GET /api/x402/guard still accepts payment.`
+    : "Same as the paid swap guard (query: token, side, sizeUsd or amount, expectedPrice, maxSlippageBps, okBps, warnBps, signed), free for 10 calls per minute per IP, then 402. Add signed=1 for an Ed25519-signed report block (public key at /.well-known/navigator-report-key.json).");
   paths["/.well-known/navigator-report-key.json"] = free("reportKey", "Public key for signed guard reports", "Ed25519 public key, key id, signing rules and rotation note for guard results requested with signed=1 (report: sha256, sig, keyId, signedAt, alg).");
   paths["/.well-known/x402-payto.json"] = free("x402Payto", "x402 payout address", "Configured X402_PAY_TO receiver, Base network, USDC asset, and a pointer to /.well-known/x402. No secrets.");
   paths["/robots.txt"] = { get: { operationId: "robots", summary: "robots.txt", description: "Allows discovery of public docs and manifests (OpenAPI, llms.txt, /.well-known/, MCP).", tags: ["Free"], security: [], responses: { "200": { description: "text/plain" } } } };
   paths["/api/guard/exit-curve"] = free("freeExitCurve", "Exit curve: price vs fair by size, free tier", "Executable price vs fair value at $100, $1k, $10k and $50k (query: token, side=sell|buy, okBps, warnBps) and the largest size that stays within the ok threshold. Free, 6 calls per minute per IP (then 429). Paid twin: GET /api/x402/guard/exit-curve.");
-  paths["/api/guard/batch"] = free("freeGuardBatch", "Batch swap guard, free tier", "Same as the paid batch guard (tokens=TOKEN[:buy|sell][:usd],... up to 10, signed), free for 2 calls per minute per IP, then 402. Add signed=1 for a signed report block.");
+  paths["/api/guard/batch"] = free("freeGuardBatch", "Batch swap guard, free tier", opt.freeMode
+    ? `Same as the paid batch guard (tokens=TOKEN[:buy|sell][:usd],... up to 10, signed), free during the distribution test until ${FREE_UNTIL_DEFAULT} (2 calls per minute per IP, then 429). Paid twin GET /api/x402/guard/batch still accepts payment.`
+    : "Same as the paid batch guard (tokens=TOKEN[:buy|sell][:usd],... up to 10, signed), free for 2 calls per minute per IP, then 402. Add signed=1 for a signed report block.");
   paths["/api/afterhours"] = free("freeAfterHours", "After-hours board, free", "Weekend and after-hours board, free.");
-  paths["/mcp"] = { post: { operationId: "mcp", summary: "MCP server (Streamable HTTP, stateless, JSON-RPC)", description: "Freemium MCP: handshake (initialize, ping, tools/list) and get_proof are unlimited. Basic single-ticker reads are free up to MCP_FREE_PER_DAY (default 30) per IP per UTC day. Batch guard, exit curve and Ed25519-signed verdicts convert to the matching paid GET /api/x402/* route as an MCP tool error (isError). POST JSON-RPC 2.0.", tags: ["Free"], security: [], requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { jsonrpc: { type: "string", example: "2.0" }, id: { type: "integer", example: 1 }, method: { type: "string", example: "tools/list" }, params: { type: "object" } }, required: ["jsonrpc", "method"] } } } }, responses: { "200": jsonOut("JSON-RPC response") } } };
+  paths["/api/verdict"] = { get: { operationId: "executedSwapVerdict", summary: "Post-swap verdict for a Base transaction", description: "Given a Base tx hash, finds Aerodrome swaps of covered tokenized stocks in that transaction and grades the executed price vs NAVigator fair value at that block (history, else Hyperliquid 1m candle × multiplier). Always free, 20/min per IP. Also GET /api/verdict/tx/{hash}. MCP tool check_executed_swap.", tags: ["Free"], security: [], parameters: [{ name: "tx", in: "query", required: true, description: "Base transaction hash (0x… 32 bytes).", schema: { type: "string", example: "0x" + "ab".repeat(32) } }], responses: { "200": jsonOut("Post-swap verdict") } } };
+  paths["/api/usage"] = free("usageSummary", "Own usage summary", "Aggregated request counts (per day, per MCP tool, distinct hashed callers, bot vs likely-real). No raw IPs.");
+  paths["/mcp"] = { post: { operationId: "mcp", summary: "MCP server (Streamable HTTP, stateless, JSON-RPC)", description: opt.freeMode
+    ? `MCP is free during the distribution test until ${FREE_UNTIL_DEFAULT}: handshake and every tool (including check_swaps, get_exit_curve, signed check_swap, check_executed_swap) run on MCP, rate-limited per IP. x402 HTTP twins still accept payment. POST JSON-RPC 2.0.`
+    : "Freemium MCP: handshake (initialize, ping, tools/list), get_proof and check_executed_swap are unlimited. Basic single-ticker reads are free up to MCP_FREE_PER_DAY (default 30) per IP per UTC day. Batch guard, exit curve and Ed25519-signed verdicts convert to the matching paid GET /api/x402/* route as an MCP tool error (isError). POST JSON-RPC 2.0.", tags: ["Free"], security: [], requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { jsonrpc: { type: "string", example: "2.0" }, id: { type: "integer", example: 1 }, method: { type: "string", example: "tools/list" }, params: { type: "object" } }, required: ["jsonrpc", "method"] } } } }, responses: { "200": jsonOut("JSON-RPC response") } } };
   const net = c.network, asset = USDC[net]?.asset;
   return {
     openapi: "3.1.0",
     info: {
       title: "NAVigator fair value for tokenized stocks on Base",
-      version: "0.3.0",
-      description: `Fair Swap for Coinbase tokenized stocks on Base. Covers ${COVERAGE_TEXT}. Compares the Aerodrome pool with 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Pay per call in USDC on Base over x402. Not available to US persons.`,
-      "x-guidance": `Start with GET /api/x402/check/${EXAMPLE_SYMBOL}?side=buy&amount=1000 for a go/no-go on one swap, GET /api/x402/guard for the swap guard, GET /api/x402/snapshot for all names, or GET /api/x402/fair/{symbol} for the raw fair-value record. Paid routes answer HTTP 402 with x402 v2 requirements (exact scheme, USDC on Base, eip155:8453); sign and resend with the PAYMENT-SIGNATURE header. MCP at ${origin}/mcp is freemium (handshake free; basic reads capped per IP per day; pro tools convert to these paid routes). Symbols: ${SYMBOL_FORMS}; ${COVERAGE_TEXT}. The service returns HTTP 451 to persons in the United States.`,
+      version: VERSION,
+      description: opt.freeMode
+        ? `Fair Swap for Coinbase tokenized stocks on Base. Covers ${COVERAGE_TEXT}. Compares the Aerodrome pool with 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Distribution test until ${FREE_UNTIL_DEFAULT}: MCP tools and HTTP guard routes are free (rate-limited). x402 paid twins still accept USDC on Base. Not available to US persons.`
+        : `Fair Swap for Coinbase tokenized stocks on Base. Covers ${COVERAGE_TEXT}. Compares the Aerodrome pool with 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Pay per call in USDC on Base over x402. Not available to US persons.`,
+      "x-guidance": opt.freeMode
+        ? `Start with GET /api/guard?token=${EXAMPLE_SYMBOL}&side=buy&sizeUsd=1000 (free during the test), POST ${origin}/mcp, or GET /api/verdict/tx/{hash} to grade a filled swap. Paid /api/x402/* twins still answer 402 until paid. Symbols: ${SYMBOL_FORMS}; ${COVERAGE_TEXT}. The service returns HTTP 451 to persons in the United States.`
+        : `Start with GET /api/x402/check/${EXAMPLE_SYMBOL}?side=buy&amount=1000 for a go/no-go on one swap, GET /api/x402/guard for the swap guard, GET /api/x402/snapshot for all names, or GET /api/x402/fair/{symbol} for the raw fair-value record. Paid routes answer HTTP 402 with x402 v2 requirements (exact scheme, USDC on Base, eip155:8453); sign and resend with the PAYMENT-SIGNATURE header. MCP at ${origin}/mcp is freemium (handshake free; basic reads capped per IP per day; pro tools convert to these paid routes). Symbols: ${SYMBOL_FORMS}; ${COVERAGE_TEXT}. The service returns HTTP 451 to persons in the United States.`,
       contact: { name: "NAVigator", url: "https://github.com/DeepFriedDog/NAVigator", email: CONTACT },
       license: { name: "MIT", url: "https://github.com/DeepFriedDog/NAVigator/blob/main/LICENSE" },
     },
@@ -82,28 +98,47 @@ export function openapiDoc(c: X402Cfg, origin: string): Record<string, unknown> 
   };
 }
 
-export function x402Manifest(c: X402Cfg, origin: string): Record<string, unknown> {
+export function x402Manifest(c: X402Cfg, origin: string, opt: DiscoveryOpt = {}): Record<string, unknown> {
   if (!c.payTo) return { x402Version: 2, resources: [] };
   const resources = paidDefs(c).map((d) => ({ resource: origin + d.template, method: "GET", description: d.description, accepts: [requirements(c, d.amount)] }));
-  return { x402Version: 2, name: "NAVigator", description: `Fair value for ${COVERAGE_TEXT}, pay per call in USDC over x402. Not available to US persons.`, openapi: origin + "/openapi.json", mcp: origin + "/mcp", repository: "https://github.com/DeepFriedDog/NAVigator", resources };
+  return { x402Version: 2, name: "NAVigator", description: opt.freeMode
+    ? `Fair value for ${COVERAGE_TEXT}. Distribution test until ${FREE_UNTIL_DEFAULT}: MCP and HTTP guard routes are free (rate-limited); these x402 resources still accept USDC payment. Not available to US persons.`
+    : `Fair value for ${COVERAGE_TEXT}, pay per call in USDC over x402. Not available to US persons.`, openapi: origin + "/openapi.json", mcp: origin + "/mcp", repository: "https://github.com/DeepFriedDog/NAVigator", resources };
 }
 
-export function llmsTxt(c: X402Cfg, origin: string): string {
+export function llmsTxt(c: X402Cfg, origin: string, opt: DiscoveryOpt = {}): string {
   const L: string[] = [
     "# NAVigator",
     "",
-    "> Fair value for Coinbase tokenized stocks on Base: Aerodrome pool vs 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Pay per call in USDC on Base over x402. Not available to US persons (HTTP 451).",
+    opt.freeMode
+      ? `> Fair value for Coinbase tokenized stocks on Base: Aerodrome pool vs 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Distribution test until ${FREE_UNTIL_DEFAULT}: MCP tools and HTTP guard routes are free (rate-limited per IP). x402 paid twins still accept USDC on Base. Not available to US persons (HTTP 451).`
+      : "> Fair value for Coinbase tokenized stocks on Base: Aerodrome pool vs 24/7 Hyperliquid fair value, with NAV, dividend and identity checks. Pay per call in USDC on Base over x402. Not available to US persons (HTTP 451).",
     "",
     `Coverage: ${COVERAGE_TEXT}. Symbols: ${SYMBOL_FORMS}.`,
     "",
     "Gap fields: `gapBps` is the pool MID vs fair. `executable.sizes` gives the executable buy and sell vs fair at $100 and $1,000 (pool fee and price impact included). `thinPool: true` means one side of the pool is thin, so the mid gap is not a tradable premium.",
     "",
-    "Swap guard: `GET /api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000` answers ok, warn or block before a swap. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill the size; override with okBps and warnBps. Batch: `GET /api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500` checks up to 10 swaps in one call. Price-quality check only, not investment advice. The result also carries the Proof of Stock issuer / look-alike check (proofofstock.com), reported as returned: unknown means it could not be read, never verified.",
+    opt.freeMode
+      ? "Swap guard: `GET /api/guard?token=NVDAc&side=buy&sizeUsd=1000` (free during the test, 10/min then 429) answers ok, warn or block before a swap. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill the size; override with okBps and warnBps. Batch: `GET /api/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500` (free, 2/min then 429). Paid twins under `/api/x402/guard*` still accept payment. Price-quality check only, not investment advice."
+      : "Swap guard: `GET /api/x402/guard?token=NVDAc&side=buy&sizeUsd=1000` answers ok, warn or block before a swap. Defaults: ok when the executable price is at most 50 bps worse than fair, warn up to 150, block above that or when the pool cannot fill the size; override with okBps and warnBps. Batch: `GET /api/x402/guard/batch?tokens=NVDAc,AAPLc:sell,TSLAc:buy:2500` checks up to 10 swaps in one call. Price-quality check only, not investment advice. The result also carries the Proof of Stock issuer / look-alike check (proofofstock.com), reported as returned: unknown means it could not be read, never verified.",
+    "",
+    "Post-swap verdict: `GET /api/verdict/tx/{hash}` (always free) grades the executed Aerodrome price of a covered tokenized-stock swap vs fair value at that block. MCP tool `check_executed_swap`.",
     "",
     "## Paid routes (x402 v2, exact, USDC on Base eip155:8453)",
   ];
-  if (c.payTo) for (const d of paidDefs(c)) L.push(`- [GET ${d.pathTemplate ?? d.path}](${origin}${d.template}): ${d.summary}, ${usdShort(d.amount)} per call`);
-  L.push("", "## Free", `- [MCP server](${origin}/mcp): Streamable HTTP, POST JSON-RPC. Handshake (initialize, ping, tools/list) and get_proof are unlimited. Basic single-ticker tools are free up to a per-IP daily cap (MCP_FREE_PER_DAY, default 30). check_swaps, get_exit_curve and signed check_swap convert to the paid HTTP routes above as an MCP tool error.`, `- [OpenAPI](${origin}/openapi.json)`, `- [Paid calls](${origin}/paid-calls): every x402 payment read from Base, team tests marked`, `- [x402 manifest](${origin}/.well-known/x402)`, `- [x402 pay-to](${origin}/.well-known/x402-payto.json)`, `- [robots.txt](${origin}/robots.txt)`, `- [Free tier](${origin}/api/fair): ${c.freePerMin} calls per minute per IP, then 402`, "", "## Source", "- https://github.com/DeepFriedDog/NAVigator (MIT)", "- Official MCP Registry: io.github.DeepFriedDog/navigator", "");
+  if (c.payTo) for (const d of paidDefs(c)) L.push(`- [GET ${d.pathTemplate ?? d.path}](${origin}${d.template}): ${d.summary}, ${usdShort(d.amount)} per call${opt.freeMode ? " (optional during the test; HTTP guard twins are free)" : ""}`);
+  L.push("", "## Free", opt.freeMode
+    ? `- [MCP server](${origin}/mcp): Streamable HTTP, POST JSON-RPC. All tools (including check_swaps, get_exit_curve, signed check_swap, check_executed_swap) are free until ${FREE_UNTIL_DEFAULT}, rate-limited per IP.`
+    : `- [MCP server](${origin}/mcp): Streamable HTTP, POST JSON-RPC. Handshake (initialize, ping, tools/list), get_proof and check_executed_swap are unlimited. Basic single-ticker tools are free up to a per-IP daily cap (MCP_FREE_PER_DAY, default 30). check_swaps, get_exit_curve and signed check_swap convert to the paid HTTP routes above as an MCP tool error.`,
+  `- [Post-swap verdict](${origin}/api/verdict/tx/{hash}): grade a filled Base swap vs fair value`,
+  `- [Usage](${origin}/usage): own request counts (no raw IPs)`,
+  `- [OpenAPI](${origin}/openapi.json)`,
+  `- [Paid calls](${origin}/paid-calls): every x402 payment read from Base; team tests and automated/verifier wallets marked`,
+  `- [x402 manifest](${origin}/.well-known/x402)`,
+  `- [x402 pay-to](${origin}/.well-known/x402-payto.json)`,
+  `- [robots.txt](${origin}/robots.txt)`,
+  `- [Free tier](${origin}/api/fair): ${c.freePerMin} calls per minute per IP, then 402`,
+  "", "## Source", "- https://github.com/DeepFriedDog/NAVigator (MIT)", "- Official MCP Registry: io.github.DeepFriedDog/navigator", "");
   return L.join("\n");
 }
 
@@ -139,6 +174,10 @@ export function robotsTxt(): string {
     "Allow: /api/mcp/tools",
     "Allow: /skill.md",
     "Allow: /robots.txt",
+    "Allow: /usage",
+    "Allow: /api/usage",
+    "Allow: /paid-calls",
+    "Allow: /api/paid-calls",
     "Allow: /",
     "",
   ].join("\n");

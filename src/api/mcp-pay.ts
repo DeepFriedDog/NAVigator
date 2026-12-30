@@ -15,8 +15,8 @@ export const MCP_FREE_TOOLS = new Set([
   "get_trade_checks", "get_market_session", "get_after_hours", "list_stocks",
 ]);
 
-/** Always free and unmetered: proofs keep `tx` and are meant to be shared, so they never convert to a paid twin. */
-export const MCP_UNMETERED_TOOLS = new Set(["get_proof"]);
+/** Always free and unmetered: proofs keep `tx` and are meant to be shared, so they never convert to a paid twin. Post-swap verdict is a small free lookup. */
+export const MCP_UNMETERED_TOOLS = new Set(["get_proof", "check_executed_swap"]);
 
 export type McpProKind = "batch_guard" | "exit_curve" | "signed_verdict";
 
@@ -47,6 +47,8 @@ export interface McpPaywall {
   /** Already-consumed count, for the conversion payload. */
   used?: number;
   limit?: number;
+  /** Distribution test: every MCP tool runs (rate-limited); no conversion to paid HTTP. */
+  freeMode?: boolean;
 }
 
 export interface McpPaidHint {
@@ -173,9 +175,10 @@ export function mcpPaidConversion(name: string, args: any, wall: McpPaywall, rea
 /** If this tools/call is gated, return the conversion payload; otherwise consume one free slot when it is a free tool. */
 export function mcpPaywallPayload(name: string, args: any, wall: McpPaywall | undefined): McpPaidHint | null {
   if (!wall) return null;
+  if (MCP_UNMETERED_TOOLS.has(name)) return null;
+  if (wall.freeMode) return null;
   const pro = mcpProKind(name, args);
   if (pro) return mcpPaidConversion(name, args, wall, "pro_capability");
-  if (MCP_UNMETERED_TOOLS.has(name)) return null;
   if (MCP_FREE_TOOLS.has(name) && wall.overFree) return mcpPaidConversion(name, args, wall, "free_quota_exceeded");
   if (MCP_FREE_TOOLS.has(name)) wall.takeFree?.();
   return null;

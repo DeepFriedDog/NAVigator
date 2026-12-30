@@ -383,7 +383,7 @@ export function paymentInfo(c: X402Cfg) {
       "/api/x402/afterhours": usd(X402_ROUTE_AMOUNT.afterhours),
     },
     freePerMin: c.freePerMin,
-    freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402; /api/check/{symbol}: 2/min then 402; MCP basic tools: see MCP_FREE_PER_DAY`,
+    freeTier: `/api/fair: ${c.freePerMin} calls per minute per IP, then 402; /api/check/{symbol}: 2/min then 402; MCP basic tools: see MCP_FREE_PER_DAY. Guard HTTP + all MCP tools are free while FREE_MODE is on (default until 2027-01-31).`,
   };
 }
 

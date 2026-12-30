@@ -561,7 +561,7 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   const { handleMcpAsync } = await import("../src/api/mcp.js");
   ok(MCP_HANDSHAKE.has("initialize") && MCP_HANDSHAKE.has("tools/list") && MCP_HANDSHAKE.has("ping") && !MCP_HANDSHAKE.has("tools/call"), "mcp: handshake methods are listed; tools/call is not");
   ok(MCP_FREE_TOOLS.has("check_swap") && MCP_FREE_TOOLS.has("get_fair_value") && !MCP_FREE_TOOLS.has("check_swaps") && !MCP_FREE_TOOLS.has("get_exit_curve") && !MCP_FREE_TOOLS.has("get_proof"), "mcp: basic tools are free; batch, exit curve and get_proof are not quota tools");
-  ok(MCP_UNMETERED_TOOLS.has("get_proof") && !MCP_UNMETERED_TOOLS.has("check_swap") && !MCP_UNMETERED_TOOLS.has("get_after_hours"), "mcp: get_proof is unmetered");
+  ok(MCP_UNMETERED_TOOLS.has("get_proof") && MCP_UNMETERED_TOOLS.has("check_executed_swap") && !MCP_UNMETERED_TOOLS.has("check_swap") && !MCP_UNMETERED_TOOLS.has("get_after_hours"), "mcp: get_proof and check_executed_swap are unmetered");
   ok(mcpProKind("check_swaps", {}) === "batch_guard" && mcpProKind("get_exit_curve", { token: "NVDAc" }) === "exit_curve" && mcpProKind("check_swap", { signed: true }) === "signed_verdict" && mcpProKind("check_swap", { amount: 10000 }) === null, "mcp: pro kinds; unsigned check_swap stays free");
   ok(mcpFreePerDay({}) === 30 && mcpFreePerDay({ MCP_FREE_PER_DAY: "12" }) === 12 && mcpFreePerDay({ MCP_FREE_PER_DAY: "-1" }) === 30, "mcp: MCP_FREE_PER_DAY default 30, configurable");
   const wall = { cfg: x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" }), origin: "https://nav.test", overFree: false, used: 0, limit: 30 };
@@ -628,5 +628,76 @@ ok(doc.paths["/api/fair/NVDAc"]?.get?.["x-path-template"] === "/api/fair/{symbol
   ok((TOOLS as any[]).find((t) => t.name === "check_swap").inputSchema.properties.amount?.type === "number", "mcp: check_swap schema advertises amount as a sizeUsd alias");
   const srcTxt3 = (await import("node:fs")).readFileSync(new URL("../src/dashboard/server.ts", import.meta.url), "utf8");
   ok(srcTxt3.indexOf("451") < srcTxt3.indexOf("handleMcpAsync") && /blockedCountries/.test(srcTxt3) && /mcpOpenForBlocked/.test(srcTxt3), "geo: US block and MCP handshake exemption are still in front of tools/call");
+  ok(TOOLS.some((t: any) => t.name === "check_executed_swap" && t.inputSchema.properties.tx), "mcp: check_executed_swap is listed");
+  ok(init.json.result.serverInfo.version === "0.3.0", "mcp: serverInfo.version is 0.3.0");
+}
+{
+  const { freeMode, freeUntil, FREE_UNTIL_DEFAULT } = await import("../src/api/free-mode.js");
+  ok(FREE_UNTIL_DEFAULT === "2027-01-31" && freeUntil({}) === "2027-01-31" && freeUntil({ FREE_UNTIL: "2027-06-01" }) === "2027-06-01", "free mode: until date default and override");
+  ok(freeMode({ FREE_MODE: "1" }, new Date("2028-01-01")) === true && freeMode({ FREE_MODE: "0" }, new Date("2026-12-30")) === false, "free mode: explicit 1/0 wins over the date");
+  ok(freeMode({}, new Date("2026-12-30T12:00:00Z")) === true && freeMode({}, new Date("2027-01-31T23:00:00Z")) === true && freeMode({}, new Date("2027-02-01T00:00:01Z")) === false, "free mode: default on through 2027-01-31 UTC, off after");
+  const wall = { cfg: x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" }), origin: "https://nav.test", overFree: false, used: 0, limit: 30, freeMode: true };
+  ok(mcpPaywallPayload("check_swaps", { tokens: ["NVDAc"] }, wall) === null && mcpPaywallPayload("get_exit_curve", { token: "NVDAc" }, wall) === null && mcpPaywallPayload("check_swap", { token: "NVDAc", signed: true }, wall) === null, "mcp: freeMode skips pro conversion (batch, exit, signed)");
+  ok(mcpPaywallPayload("get_fair_value", { symbol: "NVDAc" }, { ...wall, overFree: true }) === null, "mcp: freeMode does not convert over-quota basic tools");
+  const { handleMcpAsync } = await import("../src/api/mcp.js");
+  const ran: any = await handleMcpAsync({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "get_exit_curve", arguments: { symbol: "NVDAc" } } }, { snap: () => snap, origin: "https://nav.test", corporate: () => null, badges: () => ({}), freeMode: true, paywall: wall, ext: { exitCurve: async () => ({ ran: true }), quote: async () => ({}), checks: () => ({}), session: () => ({}), afterHours: () => ({}), proof: () => ({}) } });
+  ok(ran.json.result.isError === false && ran.json.result.structuredContent.ran === true, "mcp: freeMode actually runs get_exit_curve");
+  const vrun: any = await handleMcpAsync({ jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "check_executed_swap", arguments: { tx: "0x" + "ab".repeat(32) } } }, { snap: () => snap, origin: "https://x", corporate: () => null, badges: () => ({}), ext: { verdict: async (tx: string) => ({ tx, verdict: "ok", swaps: [] }), quote: async () => ({}), checks: () => ({}), session: () => ({}), afterHours: () => ({}), proof: () => ({}) } });
+  ok(vrun.json.result.structuredContent.verdict === "ok" && vrun.json.result.structuredContent.tx.startsWith("0xab"), "mcp: check_executed_swap forwards the hash");
+}
+{
+  const { classifyUa, hashCaller, shouldLogPath, usageKind, UsageStore } = await import("../src/api/usage.js");
+  ok(classifyUa("GlamaBot/1.0") === "bot" && classifyUa("KitScout/0.1") === "bot" && classifyUa("AgentNative") === "bot" && classifyUa("Faceabot") === "bot" && classifyUa("UptimeRobot/2.0") === "bot" && classifyUa("") === "bot", "usage: directory scanners, uptime probes and empty UA are bots");
+  ok(classifyUa("claude-code/1.0") === "likely-real" && classifyUa("Mozilla/5.0 Bankr") === "likely-real" && classifyUa("curl/8.0") === "likely-real", "usage: agent SDKs and curl are likely-real, not crawlers");
+  ok(hashCaller("1.2.3.4") === hashCaller("1.2.3.4") && hashCaller("1.2.3.4") !== hashCaller("5.6.7.8") && hashCaller("1.2.3.4").length === 16 && !/1\.2\.3\.4/.test(hashCaller("1.2.3.4")), "usage: caller id is a stable truncated hash, never the raw IP");
+  ok(shouldLogPath("/mcp") && shouldLogPath("/api/guard") && !shouldLogPath("/healthz") && !shouldLogPath("/app.css") && !shouldLogPath("/favicon.svg"), "usage: skip healthz and static assets");
+  ok(usageKind("initialize") === "handshake" && usageKind("tools/list") === "handshake" && usageKind("tools/call") === "tool_call" && usageKind(null) === "http", "usage: kind splits handshake vs tool call vs http");
+  const dir = pathx.join(os.tmpdir(), "navigator-usage-" + process.pid);
+  const store = new UsageStore(dir, 7);
+  store.record({ ts: Date.now(), route: "/mcp", method: "POST", mcpMethod: "tools/call", mcpTool: "check_swap", ua: "Bankr/1.0", callerId: hashCaller("9.9.9.9"), paymentAttached: false, paymentSettled: false, status: 200, latencyMs: 12 });
+  store.record({ ts: Date.now(), route: "/mcp", method: "POST", mcpMethod: "initialize", mcpTool: null, ua: "GlamaBot/1", callerId: hashCaller("8.8.8.8"), paymentAttached: false, paymentSettled: false, status: 200, latencyMs: 3 });
+  const sum = store.summary();
+  ok(sum.today.requests === 2 && sum.today.toolCalls === 1 && sum.today.handshake === 1 && sum.today.bots === 1 && sum.today.likelyReal === 1 && sum.week.byTool.check_swap === 1, "usage: summary counts handshake, tool calls, bots and per-tool");
+  ok(!JSON.stringify(sum).includes("9.9.9.9") && !JSON.stringify(sum).includes("8.8.8.8"), "usage: summary never contains raw IPs");
+}
+{
+  const AUTO = "0xeda6e1203f26d0e68a0d57c10317ae03a093d776", PAYAPI = "0x171d8021b98c53dcbb3c9c30cbbbeb1b01850fca", SCOUT = "0xa1d1c0cf717402ff3651aa4873ccf96410b01978";
+  const { isAutomatedPayer, AUTOMATED_PAYERS, paidCalls: pcFn } = await import("../src/treasury/paid-calls.js");
+  ok(isAutomatedPayer(AUTO) && isAutomatedPayer(PAYAPI.toUpperCase()) && isAutomatedPayer(SCOUT) && !isAutomatedPayer("0x1111111111111111111111111111111111111111") && Object.keys(AUTOMATED_PAYERS).length === 3, "paid calls: three known automated/verifier wallets, case-insensitive");
+  const tx = (i: number) => "0x" + String(i).padStart(64, "0");
+  const inflows = [
+    { tx: tx(1), block: 10, ts: 1765756800, from: AUTO, usd: 0.005, x402: true, auth: true },
+    { tx: tx(2), block: 11, ts: 1765756900, from: PAYAPI, usd: 0.001, x402: false, auth: true },
+    { tx: tx(3), block: 12, ts: 1765757000, from: SCOUT, usd: 0.001, x402: true },
+    { tx: tx(4), block: 13, ts: 1765757100, from: "0x1111111111111111111111111111111111111111", usd: 0.001, x402: true, auth: true },
+  ];
+  const prices = [{ route: "/api/x402/fair", atomic: "1000" }, { route: "/api/x402/check/{symbol}", atomic: "5000" }];
+  const pc = pcFn(inflows as any, { payTo: PAY, origin: "https://x", prices, scannedThroughBlock: 13, teamHashes: new Set() });
+  ok(pc.outside.calls === 1 && pc.automated.calls === 3 && pc.teamTest.calls === 0 && pc.all.calls === 4, "paid calls: automated wallets excluded from outside totals");
+  ok(pc.recent.find((r: any) => r.tx === tx(1))!.bucket === "automated" && /automated payer/.test(pc.recent.find((r: any) => r.tx === tx(1))!.label ?? ""), "paid calls: 0xEDA6…d776 is the automated micropayment payer, not an outside customer");
+  ok(!JSON.stringify(pc).includes(AUTO) && pc.payers.every((p: any) => p.address.includes("…")), "paid calls: full automated addresses never appear (shortened like others)");
+}
+{
+  const { gradeVsFair, swapsFromLogs, poolIndex, SWAP_TOPIC } = await import("../src/api/verdict.js");
+  const g = gradeVsFair("buy", 100.05, 100, 1000);
+  ok(g.priceVerdict === "ok" && g.costVsFairBps === 5 && Math.abs(g.usdDiff! - 0.5) < 1e-6 && g.betterVsFairBps === -5, "verdict: 5 bps worse buy is ok; usdDiff is size × bps");
+  ok(gradeVsFair("buy", 101, 100, 1000).priceVerdict === "warn" && gradeVsFair("sell", 98, 100, 500).priceVerdict === "block", "verdict: 100 bps worse = warn, 200 bps worse sell = block");
+  ok(gradeVsFair("sell", 100.4, 100, 1000).costVsFairBps === -40, "verdict: sell above fair is better (negative cost)");
+  const pool = "0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC";
+  const { encodeEventTopics, encodeAbiParameters, parseAbiParameters } = await import("viem");
+  // amount0 = +1000e6 USDC in (pool received USDC = buy), amount1 = -8e8 stock out
+  const data = encodeAbiParameters(parseAbiParameters("int256, int256, uint160, uint128, int24"), [1_000_000_000n, -800_000_000n, 1n, 1n, 0]);
+  const sender = "0x0000000000000000000000000000000000000001", recipient = "0x0000000000000000000000000000000000000002";
+  const topics = encodeEventTopics({ abi: [{ type: "event", name: "Swap", inputs: [{ type: "address", name: "sender", indexed: true }, { type: "address", name: "recipient", indexed: true }, { type: "int256", name: "amount0" }, { type: "int256", name: "amount1" }, { type: "uint160", name: "sqrtPriceX96" }, { type: "uint128", name: "liquidity" }, { type: "int24", name: "tick" }] }], eventName: "Swap", args: { sender, recipient } }) as [`0x${string}`, ...`0x${string}`[]];
+  ok(topics[0].toLowerCase() === SWAP_TOPIC, "verdict: Swap topic matches Aerodrome/Uniswap V3");
+  const decoded = swapsFromLogs([{ address: pool, topics, data }], poolIndex([{ symbol: "NVDAc", pool: pool as `0x${string}`, hlCoin: "xyz:NVDA", stockIsToken1: true, dec0: 6, dec1: 8 }]));
+  ok(decoded.length === 1 && decoded[0].side === "buy" && decoded[0].symbol === "NVDAc" && Math.abs(decoded[0].usd - 1000) < 1e-6 && Math.abs(decoded[0].qty - 8) < 1e-9 && Math.abs(decoded[0].px - 125) < 1e-9, "verdict: decodes a USDC-in stock-out swap as a buy at usd/qty");
+  ok(swapsFromLogs([{ address: "0x000000000000000000000000000000000000dead", topics, data }], poolIndex([{ symbol: "NVDAc", pool: pool as `0x${string}`, hlCoin: "xyz:NVDA" }])).length === 0, "verdict: ignores swaps on uncovered pools");
+  const { llmsTxt: llms, openapiDoc: oa } = await import("../src/api/discovery.js");
+  const dc = x402Config({ X402_PAY_TO: PAY, X402_FACILITATOR_URL: "https://facilitator.invalid" });
+  const txt = llms(dc, "https://x", { freeMode: true });
+  ok(/free until 2027-01-31/i.test(txt) && /check_executed_swap/.test(txt) && !/convert to the paid HTTP routes above as an MCP tool error/.test(txt), "discovery: free-mode llms.txt does not claim MCP pro tools are paid");
+  const doc: any = oa(dc, "https://x", { freeMode: true });
+  ok(doc.info.version === "0.3.0" && /free during the distribution test/.test(doc.paths["/mcp"].post.description) && doc.paths["/api/verdict"] && doc.paths["/api/usage"], "discovery: OpenAPI 0.3.0 lists verdict + usage and free-mode MCP copy");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nall passed"); process.exit(fails ? 1 : 0);
